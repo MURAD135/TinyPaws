@@ -1,0 +1,12 @@
+TinyPaws v0.3.0-alpha.1 | Windows x64 | Alpha
+Created & Developed by Murad Adnan Khayoon
+إنشاء وتطوير مراد عدنان خيون
+Copyright © 2026 Murad Adnan Khayoon.
+
+Extract the complete ZIP into a writable folder and run TinyPaws.exe.
+Click the tray icon for settings. Right-click the pet for games and window options.
+Choose Exit from the tray to quit. The file portable.mode keeps settings beside the executable.
+
+فك الضغط كاملًا في مجلد قابل للكتابة وشغّل TinyPaws.exe.
+انقر على أيقونة الساعة للإعدادات، وعلى الحيوان بالزر الأيمن للألعاب والنوافذ.
+اختر خروج من أيقونة الساعة لإغلاق التطبيق. تُحفظ الإعدادات بجانب البرنامج في النسخة المحمولة.

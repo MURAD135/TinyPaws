@@ -1,0 +1,5 @@
+# Preserve the exact source bytes used to regenerate the Windows build.
+* -text
+*.png binary
+*.ico binary
+*.gif binary
