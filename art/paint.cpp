@@ -1,4 +1,5 @@
 #include "rig.hpp"
+#include <memory>
 namespace {
 CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
 void setup(Graphics& pen) {
@@ -49,14 +50,14 @@ void icon() {
 }
 void generate() {
     Bitmap sheet(columns * side, rows * side, PixelFormat32bppARGB);
-    Bitmap review(8 * side, 8 * side, PixelFormat32bppARGB);
+    Bitmap review(8 * side, 9 * side, PixelFormat32bppARGB);
     {
         Graphics atlas(&sheet), check(&review);
         setup(atlas);
         setup(check);
         check.Clear(color(0xfff6eb));
         SolidBrush dark(color(0x24333f));
-        check.FillRectangle(&dark, 0, 320, 1280, 960);
+        check.FillRectangle(&dark, 0, 320, 1280, 1120);
         int i = 0;
         for (int p = 0; p < Count; p++)
             for (int j = 0; j < frames[p]; j++) {
@@ -75,6 +76,9 @@ void generate() {
                 }
             }
     }
+    std::unique_ptr<Bitmap> core(sheet.Clone(0, 0, columns * side, coreRows * side, PixelFormat32bppARGB));
+    if (!core || core->GetLastStatus() != Ok || core->Save(L"../art/core.png", &png) != Ok)
+        exit(8);
     if (sheet.Save(L"../art/tabby.png", &png) != Ok || review.Save(L"../art/poses.png", &png) != Ok)
         exit(7);
     int clipped = 0;

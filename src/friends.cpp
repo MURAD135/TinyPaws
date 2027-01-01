@@ -23,6 +23,10 @@ void companion(Pose pose, int f) {
     }
     F t = F(f) / frames[pose], q = 2 * pi * t, a = sinf(q), b = cosf(q),
       h = sinf(pi * f / (frames[pose] - 1));
+    const F progress = F(f) / (frames[pose] - 1),
+            fold = pose == Settle ? progress * progress * (3 - 2 * progress) : 0;
+    const F nest = pose == Nest ? progress * progress * (3 - 2 * progress) : 0;
+    const F bow = pose == Bow ? h * h : 0, peer = pose == Peer ? h * h : 0, rub = pose == Nuzzle ? h : 0;
     bool dog = kind == Corgi, rabbit = kind == Bunny, bird = kind == Penguin;
     bool moving = pose == Walk || pose == Run, fast = pose == Run, asleep = pose == Sleeping;
     bool held = pose == Carry || pose == Shaken, flying = held || pose == Jump || pose == Fall;
@@ -35,13 +39,17 @@ void companion(Pose pose, int f) {
              : pose == Eat || pose == Sniff   ? 24 * h
              : pose == Land || pose == Crouch ? 9 * h
                                               : 0;
-    F bounce = moving ? (rabbit ? -(fast ? 22.f : 13.f) * powf(sinf(pi * t), 2)
-                         : bird ? -3.f * std::abs(a)
-                                : 3.f * cosf(2 * q))
-                      : b * 1.5f;
+    down += nest * 32 + bow * 13 + peer * 14 + rub * 8;
+    F bounce =
+        moving ? (rabbit ? -(fast ? 21.f : 13.f) * powf(sinf(pi * std::clamp((t - .23f) / .54f, 0.f, 1.f)), 2)
+                  : bird ? -3.f * std::abs(a)
+                         : 3.f * cosf(2 * q))
+               : b * 1.5f;
+    bounce += bow * 3 + fold * 3 - rub * 2;
     if (pose == Hop)
         bounce -= 20 * h;
     F lean = moving ? (bird ? 10 * a : dog ? 3 * a : 4 * b) : woozy ? 11 * a : play ? 5 * a : 2 * a;
+    lean += bow * 12 + peer * 12 - rub * (11 + 3 * sinf(2 * q));
     if (pose == Wiggle) {
         lean += 6 * h * a;
         down += 14 * h;
@@ -57,15 +65,29 @@ void companion(Pose pose, int f) {
     F y = 111 + bounce + down * .36f - (flying ? 10.f : 0);
     C fur = bird ? polar : rabbit ? cloud : 0xed8a3b, shadow = bird ? 0x1c223e : rabbit ? 0xeadcf0 : 0xbc5626;
     F cx = dog ? 67.f : 76.f, fx = sit || woozy ? 82.f : bird ? 81.f : dog ? 101.f : 94.f;
+    fx += (82 - fx) * fold + (78 - fx) * nest - 6 * rub - (dog ? 7.f : 3.f) * (bow + peer);
+    if (nest > 0)
+        y += (118 - y) * nest;
     if (asleep) {
         fx = 78;
         y = 118;
     }
-    auto paw = [&](F x, F k, bool dark) {
+    auto paw = [&](F x, bool dark) {
         F anchor = x;
-        F lift = moving ? std::max(0.f, k) * 9 : 0;
-        if (moving)
-            x += k * (fast ? 15.f : 9.f);
+        F lift = 0;
+        bool rear = anchor < 70;
+        if (moving) {
+            const auto step = footstep(kind, fast, t, rear, bird ? rear : dark);
+            x += F(step.reach);
+            lift = F(step.lift);
+        }
+        if (!rear) {
+            x += 10 * bow + 4 * peer - fold * 6;
+            if (!dark)
+                lift += rub * 21;
+        } else
+            x += 5 * fold;
+        x -= 6 * nest;
         if (play && !dark)
             lift += 12 * h;
         if (pose == Reach && !dark && x > 70) {
@@ -88,12 +110,13 @@ void companion(Pose pose, int f) {
              3, bird ? 0xf27b21 : 0xf2d9c1);
     };
     if (!bird) {
-        paw(54, -a, true);
-        paw(103, a, true);
+        paw(54, true);
+        paw(103, true);
     }
     if (dog) {
         Path p(39, y);
-        p.c(18, y - 1, 12, y - 17, 21, y - 24 + 10 * a);
+        F wag = moving ? sinf(q - .82f) : play || pose == Bow ? sinf(2 * q) : a * .48f;
+        p.c(18, y - 1, 12, y - 17, 21 + 5 * wag, y - 24 + 12 * wag);
         p.line(ink, 17);
         p.line(cloud, 11);
     } else if (rabbit)
@@ -105,16 +128,20 @@ void companion(Pose pose, int f) {
         y = 137;
         fx = 105;
     } else {
-        oval(cx, y, dog ? 48.f : bird ? 39.f : 37.f, sit || bird ? 36.f : 30.f, fur, 3.6f, shadow);
+        oval(cx, y, dog ? 48.f : bird ? 39.f : 37.f, sit || bird ? 36.f : 30.f + 6 * fold, fur, 3.6f, shadow);
         oval(cx + 9, y + 8, 26, 22, cloud);
         if (bird) {
             Group wing(48, y - 8, 24 + lean + (play ? 29 * a : 0));
             oval(0, 0, 10, 24, blue, 3, polar);
         }
-        paw(bird ? 60.f : 45.f, a, false);
-        paw(bird ? 99.f : 94.f, -a, false);
+        paw(bird ? 60.f : 45.f, false);
+        if (rub <= .07f)
+            paw(bird ? 99.f : 94.f, false);
     }
     F fy = bird && fast ? 110.f : (rabbit ? 86.f : 76.f) + down + bounce * .56f - (flying ? 5.f : 0);
+    fy += bow * 7 + 2 * peer + 4 * rub + fold * 1.5f;
+    if (nest > 0)
+        fy += (111 - fy) * nest;
     if (woozy)
         fy = 87;
     if (rabbit)
@@ -133,9 +160,11 @@ void companion(Pose pose, int f) {
             for (int sign : {-1, 1}) {
                 F sideSign = F(sign);
                 Group earPose(sideSign * 25, -21,
-                              sideSign * (rabbit ? 14 + 8 * sinf(q + sign) : 14) + lean * .4f, sideSign, 1);
+                              sideSign * (rabbit ? 14 + 8 * sinf(q + sign - .45f) + bow * 12 : 14) +
+                                  lean * .4f,
+                              sideSign, 1);
                 if (rabbit) {
-                    Group tilt(0, 0, asleep ? 32.f : 0, 1, woozy ? .70f : .9f);
+                    Group tilt(0, 0, asleep ? 32.f : 32 * nest, 1, woozy ? .70f : .9f);
                     oval(0, -21, 12, 32, cloud, 3.6f, 0xe9ddec);
                     oval(0, -24, 5.8f, 22, 0xffacb4);
                 } else {
@@ -169,12 +198,12 @@ void companion(Pose pose, int f) {
         }
         oval(-27, 11, 7, 4, blush);
         oval(31, 10, 6, 4, blush);
-        F blink =
-            asleep || (pose == ShakeOff && h > .4f) || (pose == Idle && f == 6) || (pose == Sit && f == 8)
-                ? 1.f
-                : 0;
-        eyes(-16, -1, .80f, blink, 1, pose == Happy || pose == Yawn);
-        eyes(20, -1, .80f, blink, 1, pose == Happy || pose == Yawn);
+        F blink = asleep || rub > .55f || nest > .52f || (pose == ShakeOff && h > .4f) ||
+                          (pose == Idle && f == 6) || (pose == Sit && f == 8)
+                      ? 1.f
+                      : 0;
+        eyes(-16, -1, .80f, blink, 1 + peer, pose == Happy || pose == Yawn);
+        eyes(20, -1, .80f, blink, 1 + peer, pose == Happy || pose == Yawn);
         if (bird) {
             Path(-7, 11).c(-4, 5, 7, 4, 12, 10).l(3, 17).fill(0xffb839, 2);
         } else {
@@ -186,6 +215,14 @@ void companion(Pose pose, int f) {
             if (dog)
                 oval(1, 8, 2, 1, cloud);
         }
+    }
+    if (rub > .07f) {
+        F x = 84 - 22 * rub, py = 143 - 42 * rub + 4 * rub * sinf(q * 2);
+        Path pawPath(75, 132);
+        pawPath.c(71, 137, 58, 130, x, py);
+        pawPath.line(ink, 20);
+        pawPath.line(fur, 14);
+        oval(x, py, 10, 9, bird ? blue : cloud, 3);
     }
     if (woozy)
         for (int i = 0; i < 3; i++) {

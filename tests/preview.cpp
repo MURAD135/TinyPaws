@@ -4,6 +4,7 @@
 #include <gdiplus.h>
 #include <cstdio>
 #include <string>
+#define TINYPAWS_UI_AUDIT
 #include "panel.hpp"
 using namespace paws;
 bool rasterCompanions(int, int, int, DWORD*);
@@ -33,6 +34,10 @@ static void capture(Panel& p, const std::wstring& name) {
     SelectObject(dc, old);
     DeleteObject(b);
     DeleteDC(dc);
+    if (p.overflowLine >= 0)
+        printf("overflow at y=%d required=%d available=%d rtl=%u dpi=%d\n", p.overflowLine, p.needed,
+               p.available, p.cfg->arabic, p.dpi);
+    require(p.overflowLine < 0, "clipped drawn line");
     int count = 0;
     for (HWND w = GetWindow(p.hwnd, GW_CHILD); w; w = GetWindow(w, GW_HWNDNEXT)) {
         if (!IsWindowVisible(w))
@@ -69,7 +74,12 @@ static void capture(Panel& p, const std::wstring& name) {
             printf("overflow id=%d text=%ld button=%ld\n", GetDlgCtrlID(w), size.cx, q.right - q.left);
         require(n > 0 && size.cx <= q.right - q.left, "clipped label");
     }
-    require(count == (p.about ? 1 : p.gallery ? 11 : 13), "control count");
+    require(count == (p.about          ? 1
+                      : p.gallery      ? 11
+                      : p.focusPage    ? 11
+                      : p.behaviorPage ? 7
+                                       : 15),
+            "control count");
     printf("PASS client=%ldx%ld simulated_dpi=%d rtl=%u dark=%d about=%d buttons=%d\n", r.right, r.bottom,
            p.dpi, p.cfg->arabic, p.dark, p.about, count);
 }
@@ -94,7 +104,8 @@ int main() {
     for (auto context : {DPI_AWARENESS_CONTEXT_UNAWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}) {
         auto saved = SetThreadDpiAwarenessContext(context);
         require(saved, "DPI context");
-        for (int i = 0; i < 12; i++) {
+        for (int k = 0; k < 28; k++) {
+            const int i = (k + 20) % 28;
             Settings s{};
             s.arabic = i & 1;
             s.theme = 1 + ((i >> 1) & 1);
@@ -105,13 +116,37 @@ int main() {
             p.renderer = &renderer;
             p.previewSource = rasterCompanions;
             p.open(i >= 4 && i < 8);
-            if (i >= 8) {
+            if (i >= 20) {
+                p.behaviorCommand(Behavior);
+                require(p.behaviorPage && !p.draft.explore && !p.draft.ledges && p.draft.momentum &&
+                            p.draft.social,
+                        "default behavior");
+                if (i >= 24) {
+                    p.behaviorCommand(ExploreOption);
+                    p.behaviorCommand(ShakeOption);
+                    p.behaviorCommand(MomentumOption);
+                    require(p.draft.explore && p.draft.ledges && !p.draft.momentum && p.draft.shake == 2,
+                            "linked options");
+                }
+            } else if (i >= 12) {
+                p.focusCommand(FocusPage);
+                for (int j = 0; j < 4; j++)
+                    SetDlgItemTextW(p.hwnd, AppInput0 + j,
+                                    (L"Example" + std::to_wstring(j) + L".exe").c_str());
+                p.focusCommand(AvoidPointer);
+                require(p.focusPage && p.draft.focus.avoid, "focus draft");
+                if (i >= 16) {
+                    SetDlgItemTextW(p.hwnd, AppInput0 + 2, L"Path/App.exe");
+                    p.focusCommand(SaveFocus);
+                    require(p.badApp == 2 && p.focusPage, "error feedback");
+                }
+            } else if (i >= 8) {
                 p.galleryCommand(Gallery);
                 SetDlgItemTextW(p.hwnd, Nickname, s.arabic ? L"مشمش" : L"Marmalade");
                 require(p.gallery && p.portraits[4].dc, "gallery preview");
             }
             require(p.hwnd, "open");
-            auto name = L"../evidence/a30/panel-review/" + std::to_wstring(p.dpi) + L"-" +
+            auto name = L"../evidence/a50/panel-review/" + std::to_wstring(p.dpi) + L"-" +
                         std::to_wstring(i) + L".png";
             capture(p, name);
             DestroyWindow(p.hwnd);

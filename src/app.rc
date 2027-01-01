@@ -1,11 +1,11 @@
 #pragma code_page(65001)
 #include <windows.h>
 1 ICON "paw.ico"
-120 RCDATA "tabby.png"
+120 RCDATA "core.png"
 1 RT_MANIFEST "app.manifest"
 1 VERSIONINFO
-FILEVERSION 0,3,0,1
-PRODUCTVERSION 0,3,0,1
+FILEVERSION 0,5,0,1
+PRODUCTVERSION 0,5,0,1
 FILEFLAGS VS_FF_PRERELEASE
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
@@ -18,11 +18,11 @@ BEGIN
    VALUE "Author", "Murad Adnan Khayoon"
    VALUE "Comments", "Created & Developed by Murad Adnan Khayoon | إنشاء وتطوير مراد عدنان خيون"
    VALUE "FileDescription", "TinyPaws Desktop Pet"
-   VALUE "FileVersion", "0.3.0-alpha.1"
+   VALUE "FileVersion", "0.5.0-alpha.1"
    VALUE "InternalName", "TinyPaws"
    VALUE "OriginalFilename", "TinyPaws.exe"
    VALUE "ProductName", "TinyPaws"
-   VALUE "ProductVersion", "0.3.0-alpha.1"
+   VALUE "ProductVersion", "0.5.0-alpha.1"
    VALUE "LegalCopyright", "Copyright © 2026 Murad Adnan Khayoon."
   END
  END

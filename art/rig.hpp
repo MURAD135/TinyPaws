@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
-#include "poses.hpp"
+#include "gait.hpp"
 using namespace Gdiplus;
 using namespace paws;
 namespace {
@@ -237,11 +237,11 @@ void tail(F x, F y, F wave, F scale = 1, F tip = 0) {
     stroke(.48f, .51f, red, 16.5f);
     stroke(.91f, 1, cream, 17.5f);
 }
-void foot(F start, F top, F x, F y, bool distant, bool rear = false) {
+void foot(F start, F top, F x, F y, bool distant, bool rear = false, F flex = 0) {
     // Two cubic limbs with a cream toe that stays tangent to the ground.
     F bend = x - start;
     F k = rear ? -4.f - .2f * bend : 2.5f + .13f * bend;
-    F mid = (start + x) * .5f + k;
+    F mid = (start + x) * .5f + k + flex * 5.f;
     Path leg(start - 10, top);
     leg.c(start - 13, top + 12, mid - 12, y - 21, x - 10, y - 10)
         .c(x - 10, y - 3, x - 7, y, x + 2, y)
@@ -313,19 +313,49 @@ void draw(int pose, int frame) {
         }
         return;
     }
+    if (pose == Nest) {
+        // Fold the cat down and wrap the tip around its nose.
+        F s = e * e * (3 - 2 * e), r = 1 - s;
+        if (s < .72f)
+            tail(57 + 27 * s, 142 - 10 * s, -s, .90f - .45f * s, .75f * s);
+        body(76 + 2 * r, 114 + 10 * s - 9 * h, -66 * r + 2 * s, 1 + .32f * s, 1 + .05f * s);
+        if (s < .85f)
+            oval(60 - 3 * s, 132, 24 - 8 * s, 23 - 6 * s, gold, 3.5f, 0xf18237);
+        pawsFront(61, 148);
+        if (r > .25f) {
+            foot(100, 114, 103 - 11 * s, 156, true);
+            foot(81, 111 + 25 * s, 80, 156, false);
+        } else
+            pawsFront(82, 148);
+        head(84 - 18 * s, 78 + 33 * s, -4 - 8 * s, 1.07f - .19f * s, std::min(1.f, s * 2), -4 * h, 0);
+        if (s > .28f) {
+            F t = (s - .28f) / .72f;
+            Path curlTail(101 + 22 * t, 117 - 4 * t);
+            curlTail.c(114 + 42 * t, 120 + 30 * t, 116 - 3 * t, 126 + 20 * t, 112 - 16 * t, 130 + 15 * t);
+            curlTail.line(ink, 11 + 15 * t);
+            curlTail.line(gold, 6 + 13 * t);
+            if (t > .45f) {
+                Path(124 + 9 * t, 125 + 6 * t).l(124 + 9 * t, 127 + 6 * t).line(red, 8 + 10 * t);
+            }
+            oval(112 - 16 * t, 130 + 15 * t, 3 + 6 * t, 3 + 6 * t, cream);
+        }
+        return;
+    }
     if (pose == Sleeping) {
         curl(1.6f * (1 - v));
         return;
     }
-    if (pose == Sit || pose == Happy || pose == Groom || pose == Yawn || pose == Wake) {
+    if (pose == Sit || pose == Happy || pose == Groom || pose == Yawn || pose == Wake || pose == Nuzzle) {
+        F rub = pose == Nuzzle ? h : 0;
         F lift = pose == Happy ? 6 * h : pose == Wake ? 12 * (e - 1) : pose == Yawn ? 4 * h : 0;
-        tail(57, 142, a, .9f);
+        tail(57, 142, a, .9f, .78f * sinf(q - 1.18f));
         body(78, 114 - std::max(0.f, lift) * .4f, -66, 1, .99f);
         oval(60, 132, 24, 23, gold, 3.5f, 0xf18237);
         Path(39, 126).c(49, 120, 51, 120, 57, 121).line(red, 4);
         pawsFront(61, 148);
         foot(100, 114, 103, 156, true);
-        foot(81, 111, 80, 156, false);
+        if (rub <= .01f && pose != Groom)
+            foot(81, 111, 80, 156, false);
         oval(81, 113, 15, 15, gold);
         Path(74, 94)
             .c(61, 99, 64, 108, 65, 115)
@@ -340,11 +370,22 @@ void draw(int pose, int frame) {
         F tilt = pose == Happy ? 9 * a : pose == Groom ? 9 + 5 * v : pose == Yawn ? -9 * h : -4 + 3 * a;
         if (pose == Wake)
             blink = 1 - e;
-        head(84, 76 + 2 * v - lift + (pose == Groom ? 9 : 0), tilt, 1.07f, blink, 5 * sinf(q * 2), a * 1.5f,
+        if (rub > 0)
+            blink = std::min(1.f, rub * 1.6f);
+        head(84 - 9 * rub, 76 + 2 * v - lift + (pose == Groom ? 9 : 0) + 10 * rub + 3 * sinf(q * 2) * rub,
+             tilt - 13 * rub + 5 * rub * sinf(q * 2), 1.07f, blink, 5 * sinf(q * 2), a * 1.5f,
              pose == Happy || pose == Groom || pose == Yawn,
              pose == Yawn    ? h
              : pose == Happy ? .65f
                              : 0);
+        if (pose == Nuzzle && rub > .01f) {
+            F x = 79 - 32 * rub, y = 145 - 48 * rub + 3 * rub * sinf(q * 2);
+            Path arm(81, 119);
+            arm.c(86, 139, 69 - 18 * rub, 146, x, y);
+            arm.line(ink, 22);
+            arm.line(gold, 16);
+            oval(x, y, 11, 10, cream, 3);
+        }
         if (pose == Groom) {
             Path p(76, 123);
             p.c(71, 110, 78, 108, 86, 105 + 5 * v);
@@ -356,49 +397,61 @@ void draw(int pose, int frame) {
     }
     bool run = pose == Run, moving = run || pose == Walk,
          loose = pose == Carry || pose == Fall || pose == Jump;
+    const auto spinePose = spine(run, u);
+    F sit = pose == Settle ? e * e * (3 - 2 * e) : 0;
+    F bow = pose == Bow ? h * h : 0, peer = pose == Peer ? h * h : 0;
     F wiggle = pose == Wiggle ? h : 0;
-    F liftPaw = pose == Reach ? h*h : 0;
-    F shakeOff = pose == ShakeOff ? h*sinf(q*2) : 0;
+    F liftPaw = pose == Reach ? h * h : 0;
+    F shakeOff = pose == ShakeOff ? h * sinf(q * 2) : 0;
     F listen = pose == Listen ? h : 0;
     F sniff = pose == Sniff ? h * (.82f - .18f * cosf(3 * q)) : 0;
     F eat = pose == Eat ? h : 0;
     F bat = pose == Bat ? h : 0;
     F pivot = pose == Pivot ? e : 0;
-    F bob = run ? 4.2f * cosf(q - .3f) : moving ? 1.9f * cosf(2 * q + .4f) : 1.4f * v;
+    F bob = moving ? F(spinePose.drop) : 1.4f * v;
     F squat = pose == Land     ? h * 10
               : pose == Jump   ? (frame == 0 ? 8.f : -3.f)
               : pose == Crouch ? 9 * h
               : pose == Tuck   ? 7 * h
                                : 0;
     squat += wiggle * 8;
-    F dy = bob + squat - (loose ? 12.f : 0) + 4 * sniff - 3 * listen - 5*liftPaw;
+    F dy = bob + squat - (loose ? 12.f : 0) + 4 * sniff - 3 * listen - 5 * liftPaw;
     F stretch = pose == Stretch ? h : 0;
     F play = pose == Play ? h : 0;
     if (pose == Hop) {
         dy -= h * 18;
         loose = true;
     }
-    F y = 110 + dy, tilt = stretch * 17 + play * 9 + sniff * 8 + eat * 10 - 5 * bat + 10*wiggle - 11*liftPaw + 4*shakeOff;
-    F sweep = sinf(q - .6f), tip = sinf(q - 1.35f);
-    sweep += .35f*wiggle*sinf(q*2) + .15f*shakeOff;
-    tail(45 + 16 * pivot - 3*wiggle, y + 2 * sweep - 6*wiggle, sweep, .86f - .22f * pivot, tip);
+    dy += 2 * sit + 4 * bow + 2 * peer - 3 * sit * (1 - sit);
+    F y = 110 + dy, tilt = stretch * 17 + play * 9 + sniff * 8 + eat * 10 - 5 * bat + 10 * wiggle -
+                           11 * liftPaw + 4 * shakeOff;
+    if (moving)
+        tilt += F(spinePose.pitch);
+    tilt += 15 * bow + 8 * peer;
+    F sweep = moving ? F(spinePose.tail) : sinf(q - .6f), tip = moving ? F(spinePose.tip) : sinf(q - 1.35f);
+    sweep += .25f * bow * sinf(2 * q);
+    sweep += .35f * wiggle * sinf(q * 2) + .15f * shakeOff;
+    tail(45 + 16 * pivot - 3 * wiggle + 12 * sit,
+         y + 2 * sweep - 6 * wiggle + 27 * sit - 6 * bow - (moving ? tilt * .48f : 0), sweep,
+         .86f - .22f * pivot + .04f * sit, tip);
     auto limb = [&](bool back, bool distant) {
         F cx = (back ? 50.f : 92.f) + (distant ? 6 : -4);
         F x = cx, ground = 156 - (distant ? 3.f : 0.f);
+        F flex = 0;
         if (moving) {
-            // Walking: hind then front on the same side. Running: gathered hind pair, reaching fore pair.
-            F offset = run ? ((back ? 0.f : .51f) + (distant ? .095f : 0.f))
-                           : ((back ? .24f : 0.f) + (distant ? .5f : 0.f));
-            F phase = fmodf(u + offset, 1.f);
-            F contact = run ? .335f : .60f;
-            if (phase < contact)
-                x += F(stride(run)) * (contact * .5f - phase);
-            else {
-                F z = (phase - contact) / (1 - contact);
-                F curve = z * z * (3 - 2 * z);
-                x += F(stride(run)) * (contact * (curve - .5f) - (1 - contact) * z * (1 - z) * (1 - 2 * z));
-                ground -= (run ? 15.f : 10.f) * sinf(pi * z) * sinf(pi * z) * (1 + .2f * cosf(pi * z));
-            }
+            auto leg = footstep(kind, run, u, back, distant);
+            x += F(leg.reach);
+            ground -= F(leg.lift);
+            flex = F(leg.flex);
+            cx += F(back ? spinePose.hip : spinePose.shoulder);
+        }
+        if (back) {
+            x += 11 * sit;
+            cx += 9 * sit;
+            ground -= 4 * sit;
+        } else {
+            x += 19 * bow + 7 * peer + (distant ? 5 : -8) * sit;
+            cx -= 7 * sit;
         }
         if (loose) {
             x += (back ? -1 : 1) * ((pose == Carry ? 4.f : 14.f) + 6 * a);
@@ -412,34 +465,51 @@ void draw(int pose, int frame) {
             x += bat * (17 - 7 * v);
             ground -= bat * (14 + 5 * a);
         }
-        if(!back && liftPaw) {
-            x+=liftPaw*(distant ? 12.f : 35.f);
-            ground-=liftPaw*(distant ? 0.f : 45.f);
+        if (!back && liftPaw) {
+            x += liftPaw * (distant ? 12.f : 35.f);
+            ground -= liftPaw * (distant ? 0.f : 45.f);
         }
-        if(back) x+=wiggle*5*sinf(q*2);
+        if (back)
+            x += wiggle * 5 * sinf(q * 2);
         x += (back ? 1 : -1) * pivot * 8;
-        foot(cx, y + 5 + (back ? -1 : 1) * tilt * .55f, x, ground, distant, back);
+        foot(cx, y + 5 + (back ? -1 : 1) * tilt * .55f, x, ground, distant, back, flex);
     };
     limb(true, true);
     limb(false, true);
-    body(69 + 9 * pivot, y, tilt, 1 + stretch * .18f + (run ? .048f * cosf(q) : 0) - .2f * pivot,
-         1 - squat * .017f);
-    limb(true, false);
+    body(69 + 9 * pivot + 9 * sit, y, tilt - 66 * sit,
+         (moving ? F(spinePose.length) : 1.f) + stretch * .18f - .2f * pivot + .08f * bow,
+         1 - squat * .017f - (moving ? .012f * bob : 0));
+    if (sit > .18f) {
+        oval(53 + 7 * sit, 131 + sit, 14 + 10 * sit, 16 + 7 * sit, gold, 3, 0xf18237);
+        pawsFront(55 + 6 * sit, 148);
+    }
+    if (sit < .48f)
+        limb(true, false);
     limb(false, false);
     // Overlapping fur bridges the upper joints into the shoulder and hip.
-    oval(46, y + 5 - tilt * .55f, 12.5f, 9, gold);
-    oval(88, y + 5 + tilt * .55f, 12.5f, 9, gold);
+    if (sit < .48f)
+        oval(46 + (moving ? F(spinePose.hip) : 0) + 9 * sit, y + 5 - tilt * .55f, 12.5f, 9, gold);
+    oval(88 + (moving ? F(spinePose.shoulder) : 0) - 7 * sit, y + 5 + tilt * .55f, 12.5f, 9, gold);
     Path(77, y + 4).c(86, y + 10, 94, y + 8, 98, y + 5).l(94, y + 16).l(89, y + 13).l(85, y + 18).fill(cream);
     F rot = pose == Carry ? 7 * a
                           : stretch * 8 + play * 7 + (run ? 4 : -4) + 1.9f * sinf(q - .5f) + 9 * sniff +
                                 10 * eat - 10 * listen - 4 * bat;
     F headY = y - 32 + stretch * 29 + play * 14 + (loose ? 5 : 0) + sniff * 23 + eat * 36 - listen * 4;
-    headY+= 9*wiggle - 4*liftPaw + 3*shakeOff;
-    rot+= 15*shakeOff - 10*liftPaw;
-    if (pose==ShakeOff && h>.4f) blink=1;
-    if (moving)
-        headY -= bob * .58f;
-    head(103 + stretch * 2 - 23 * pivot + 2 * sniff - 7*liftPaw + 3*shakeOff, headY, rot, .92f, blink, 4 * a + listen * 8 + 9*shakeOff,
+    headY += 9 * wiggle - 4 * liftPaw + 3 * shakeOff;
+    rot += 15 * shakeOff - 10 * liftPaw;
+    if (pose == ShakeOff && h > .4f)
+        blink = 1;
+    if (moving) {
+        headY += F(spinePose.head) - bob;
+        rot = (run ? 2.f : -3.f) + tilt * .34f;
+    }
+    headY += 23 * bow + 17 * peer - 5 * sit;
+    rot += 8 * bow + 16 * peer;
+    if (bow > .68f)
+        blink = .96f;
+    head(103 + stretch * 2 - 23 * pivot + 2 * sniff - 7 * liftPaw + 3 * shakeOff - 19 * sit + 2 * peer, headY,
+         rot, .92f + .15f * sit, blink,
+         (moving ? F(spinePose.ear) : 4 * a) + listen * 8 + 9 * shakeOff + 6 * bow,
          pose == Idle ? a * 2 : 1 - 2 * pivot, stretch > .3f || eat > .5f, run ? .58f : play,
          pose == Carry || pose == Fall);
     if (pose == Eat) {

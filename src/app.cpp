@@ -4,6 +4,8 @@
 #include <wtsapi32.h>
 #include <chrono>
 #include "model.hpp"
+#include "together.hpp"
+#include "pacing.hpp"
 #include "panel.hpp"
 #include "gesture.hpp"
 #include "platforms.hpp"
@@ -14,6 +16,7 @@ using namespace std::chrono;
 double now() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
+void CALLBACK geometryEvent(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
 constexpr UINT edgeMessage = WM_APP + 9;
 void CALLBACK platformEvent(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
 struct DesktopPet {
@@ -22,7 +25,12 @@ struct DesktopPet {
     HANDLE timer{}, standardTimer{}, smoothTimer{};
     HICON trayGlyph{}, mainGlyph{};
     HWINEVENTHOOK foreground{};
-    HPOWERNOTIFY display{};
+    HPOWERNOTIFY display{}, powerSource{};
+    HWINEVENTHOOK idleWatch{};
+    HWND watched{};
+    bool pendingWatch{};
+    FrameDeadline pacing;
+    int source = -1;
     NOTIFYICONDATAW icon{sizeof(NOTIFYICONDATAW)};
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     DesktopPet* owner{};
@@ -52,7 +60,8 @@ struct DesktopPet {
     DWORD perchPid{}, perchTid{};
     Flight flight;
     ToyLayer toy;
-    double nextLeap{};
+    double nextLeap{}, flightCheck{}, nextScout{};
+    unsigned liveCorrections{}, evasions{};
     void stopWatch() {
         if (moveWatch)
             UnhookWinEvent(moveWatch);
@@ -124,6 +133,16 @@ struct DesktopPet {
         cat.area = p.floor(desktop);
         cat.y = cat.airborne() ? cat.y + dy : cat.floor();
         cat.bound();
+        if (!toy.win && !participating() && !down && !cat.reduced && !cat.pinned &&
+            (cat.pose == Walk || cat.pose == Run) && now() >= nextScout) {
+            double look = cat.n * (cat.pose == Run ? .56 : .31);
+            double probe = cat.x + look * cat.facing;
+            if (!p.exposed(probe, cat.n)) {
+                cat.scout();
+                nextScout = now() + 2.35;
+                ++evasions;
+            }
+        }
     }
     bool leap() {
         if (!cfg.ledges || down || cat.airborne() || cat.reduced || cat.pinned || gates.frozen())
@@ -135,23 +154,35 @@ struct DesktopPet {
         perch = nullptr;
         toy.close();
         flight.begin(cat, desktop, found);
+        flightCheck = 0;
         nextLeap = now() + 22;
         return true;
     }
     void fly(double elapsed) {
+        const bool landing = flight.age + elapsed >= flight.duration + Flight::coil;
+        if (landing || now() >= flightCheck) {
+            const auto dest = flight.target;
+            Platform fresh;
+            flightCheck = now() + (battery ? .125 : .068);
+            if (!cfg.ledges || !fresh.read(dest.window, desktop, cat.n) || !flight.track(cat, fresh) ||
+                !flight.target.exposed(flight.target.x, cat.n)) {
+                double falling = std::max(0., cat.velocity),
+                       vx = std::clamp(flight.targetVX, -1.8 * cat.n, 1.8 * cat.n);
+                flight = {};
+                cat.begin(Fall);
+                cat.velocity = falling;
+                cat.airVX = vx * .55;
+                return;
+            }
+            if (std::abs(dest.x - flight.target.x) > .5 || dest.bounds.top != flight.target.bounds.top)
+                ++liveCorrections;
+        }
         if (!flight.step(cat, elapsed))
             return;
         auto dest = flight.target;
         flight = {};
-        Platform fresh;
-        if (cfg.ledges && fresh.read(dest.window, desktop, cat.n) && fresh.process == dest.process &&
-            fresh.thread == dest.thread && std::abs(fresh.bounds.top - dest.bounds.top) <= 2 &&
-            fresh.exposed(dest.x, cat.n)) {
-            fresh.x = dest.x;
-            mount(fresh);
-            cat.begin(Land);
-        } else
-            cat.begin(Fall);
+        mount(dest);
+        cat.begin(Land);
     }
     void stopGames() {
         auto& parent = owner ? *owner : *this;
@@ -178,8 +209,10 @@ struct DesktopPet {
     Gates gates;
     Renderer renderer;
     bool battery{}, down{}, drag{}, registered{}, menu{}, shown{}, closing{}, ready{};
-    POINT grab{}, start{};
+    POINT grab{}, start{}, lastDrag{};
     Shake shake;
+    Flick flick;
+    double nextPointerCheck{};
     double pickedAt{}, nextShake{}, heldAt{};
     bool takeShake{}, pressFeedback{};
     int dragThreshold = 3;
@@ -216,6 +249,8 @@ struct DesktopPet {
     void party(bool resize) {
         if (owner)
             return;
+        if (duet.active() && (resize || gates.frozen()))
+            endDuo();
         panel.animate(gates.frozen() || battery);
         for (int i = 1; i < SpeciesCount; i++) {
             auto& ptr = extras[i - 1];
@@ -255,12 +290,15 @@ struct DesktopPet {
             }
             auto& child = *ptr;
             child.cfg = cfg;
+            child.renderer.companionBudget = (cfg.mode == 0 ? 3u : 4u) * 1024 * 1024;
             child.gates = gates;
             child.battery = battery;
             child.last = now();
             child.cat.reduced = cfg.reduce != 0;
             child.cat.pinned = cfg.pin != 0;
             child.cat.speed = cfg.speed(i);
+            if (cfg.explore && child.nextLeap == 0)
+                child.nextLeap = now() + 7 + child.cat.random() * 11;
             if ((child.cat.pinned || child.cat.reduced) && (child.cat.pose == Walk || child.cat.pose == Run))
                 child.cat.begin(Sit);
             auto ex = GetWindowLongW(child.pet, GWL_EXSTYLE);
@@ -276,10 +314,157 @@ struct DesktopPet {
         else
             panel.renderer = &renderer;
     }
+    // Exactly one duo can own the group's single choreography clock at a time.
+    Together duet{};
+    double nextDuo{}, nextCheck{};
+    unsigned greetings{}, chases{};
+    DesktopPet& root() { return owner ? *owner : *this; }
+    DesktopPet* slot(int id) {
+        return id == 0 ? this : id > 0 && id < SpeciesCount ? extras[id - 1].get() : nullptr;
+    }
+    bool participating() { return root().duet.owns(cat.species); }
+    bool canJoin(bool checking = false) const {
+        return ready && !closing && active && shown && !down && !drag && (!menu || checking) &&
+               !gates.frozen() && !toy.win && !flight.target.window && Together::available(cat);
+    }
+    void endDuo() {
+        auto& group = root();
+        auto& scene = group.duet;
+        if (!scene.active())
+            return;
+        auto l = group.slot(scene.left), r = group.slot(scene.right);
+        group.nextDuo = now() + 25.;
+        if (l && r)
+            scene.finish(l->cat, r->cat);
+        else
+            scene = {};
+        for (auto p : {l, r})
+            if (p && p->ready && !p->closing) {
+                p->last = now();
+                p->sync();
+            }
+    }
+    bool invite(bool automatic, bool preview = false) {
+        auto& group = root();
+        if (!canJoin(preview) || group.duet.active() ||
+            (automatic && (!cfg.social || battery || cfg.mode == 0 || now() < group.nextDuo ||
+                           cat.socialWait > 0 || cat.energy < .34)))
+            return false;
+        if (group.toy.win)
+            return false;
+        for (auto& p : group.extras)
+            if (p && p->toy.win)
+                return false;
+        DesktopPet* target = nullptr;
+        double best = 1e9;
+        for (int i = 0; i < SpeciesCount; i++) {
+            auto p = group.slot(i);
+            if (!p || p == this || !p->canJoin(preview) || p->perch != perch || p->monitor != monitor)
+                continue;
+            if (automatic &&
+                (p->cat.energy < .34 || p->cat.socialWait > 0 ||
+                 (p->cat.pose != Idle && p->cat.pose != Sit && p->cat.pose != Walk && p->cat.pose != Run)))
+                continue;
+            double dx = Together::centre(p->cat) - Together::centre(cat);
+            if (automatic && (dx * cat.facing <= 0 || std::abs(dx) > 3.7 * cat.n))
+                continue;
+            if (std::abs(dx) < best) {
+                best = std::abs(dx);
+                target = p;
+            }
+        }
+        if (!target)
+            return false;
+        DesktopPet *l = this, *r = target;
+        if (l->cat.x > r->cat.x)
+            std::swap(l, r);
+        int begin = cat.area.x, end = cat.area.right;
+        for (int i = 0; i < SpeciesCount; i++) {
+            auto p = group.slot(i);
+            if (!p || p == l || p == r || !p->active || !p->shown || p->perch != perch ||
+                p->monitor != monitor)
+                continue;
+            if (p->cat.x + p->cat.n <= l->cat.x)
+                begin = std::max(begin, int(std::ceil(p->cat.x + p->cat.n)));
+            else if (p->cat.x >= r->cat.x + r->cat.n)
+                end = std::min(end, int(p->cat.x));
+            else
+                return false;
+        }
+        Together candidate;
+        if (!candidate.startPair(l->cat, r->cat, l->cat.species, r->cat.species, begin, end))
+            return false;
+        if (preview)
+            return true;
+        group.duet = candidate;
+        ++group.greetings;
+        l->last = r->last = now();
+        group.duet.step(l->cat, r->cat, 0);
+        l->sync();
+        r->sync();
+        return true;
+    }
+    void advanceDuo(double dt) {
+        auto& group = root();
+        auto& play = group.duet;
+        if (play.right == cat.species) {
+            arm(0);
+            return;
+        }
+        auto l = group.slot(play.left), r = group.slot(play.right);
+        if (!l || !r || !l->canJoin() || !r->canJoin() || l->perch != r->perch || l->monitor != r->monitor) {
+            endDuo();
+            return;
+        }
+        auto before = play.stage;
+        if (!play.step(l->cat, r->cat, std::min(.15, dt))) {
+            endDuo();
+            return;
+        }
+        if (before != play.stage && play.stage == Together::Out)
+            ++group.chases;
+        for (int i = 0; i < SpeciesCount; i++) {
+            auto p = group.slot(i);
+            if (!p || p == l || p == r || !p->active || !p->shown || p->monitor != monitor ||
+                p->perch != perch)
+                continue;
+            if (p->cat.x + p->cat.n > l->cat.x + .1 * l->cat.n && p->cat.x < r->cat.x + .9 * r->cat.n) {
+                endDuo();
+                return;
+            }
+        }
+        if (perch && now() >= edgeCheck) {
+            edgeCheck = now() + .14;
+            if (!safeHere() || !r->safeHere()) {
+                endDuo();
+                edge(false);
+                r->edge(false);
+                sync();
+                r->sync();
+                return;
+            }
+        }
+        l->sync();
+        r->sync();
+    }
+    bool safeHere() {
+        Platform live;
+        return !perch ||
+               (live.read(perch, desktop, cat.n) && live.process == perchPid && live.thread == perchTid &&
+                EqualRect(&previousEdge, &live.bounds) && live.exposed(cat.x, cat.n));
+    }
     void interact() {
         auto& group = owner ? *owner : *this;
-        if (group.cfg.animals == 1 || cat.pinned || cat.reduced || (cat.pose != Walk && cat.pose != Run))
+        if ((group.cfg.animals & (group.cfg.animals - 1u)) == 0 || cat.pinned || cat.reduced ||
+            (cat.pose != Walk && cat.pose != Run))
             return;
+        if (cfg.social && !battery && cfg.mode != 0 && !group.duet.active() && cat.socialWait <= 0 &&
+            now() >= nextCheck) {
+            nextCheck = now() + .62;
+            const double chance = cat.species == Corgi ? .46 : cat.species == Midnight ? .17 : .32;
+            if (cat.random() < chance && invite(true))
+                return;
+        }
         for (int i = 0; i < SpeciesCount; i++) {
             auto p = i ? group.extras[i - 1].get() : &group;
             if (!p || p == this || !p->active || p->drag || p->cat.airborne())
@@ -326,14 +511,71 @@ struct DesktopPet {
                 toy.close();
         }
         desktop = a;
+        int priorSize = cat.n;
         if (initial || changed || !perch)
             cat.fit(a, targetSize, initial);
+        if (drag && targetSize != priorSize) {
+            grab.x = scaleGrip(grab.x, priorSize, targetSize);
+            grab.y = scaleGrip(grab.y, priorSize, targetSize);
+            cat.x = lastDrag.x - grab.x;
+            cat.y = lastDrag.y - grab.y;
+            cat.bound();
+            restartStroke(flick, shake, lastDrag.x, lastDrag.y, now(), GetDpiForWindow(pet), cfg.shake);
+        }
         if (perch)
             edge(false);
     }
     void power() {
         SYSTEM_POWER_STATUS s{};
-        battery = GetSystemPowerStatus(&s) && s.ACLineStatus == 0;
+        battery = source >= 0 ? source != 0 : GetSystemPowerStatus(&s) && s.ACLineStatus == 0;
+    }
+    void releaseIdleWatch() {
+        if (idleWatch)
+            UnhookWinEvent(idleWatch);
+        idleWatch = nullptr;
+        watched = nullptr;
+    }
+    bool watchStill() {
+        if (owner)
+            return owner->watchStill();
+        if (!foreground)
+            return false;
+        auto w = GetForegroundWindow();
+        if (w != watched)
+            releaseIdleWatch();
+        if (!w || w == GetDesktopWindow() || w == GetShellWindow())
+            return true;
+        if (idleWatch)
+            return true;
+        DWORD pid{};
+        auto tid = GetWindowThreadProcessId(w, &pid);
+        if (!tid || !pid)
+            return false;
+        if (pid == GetCurrentProcessId())
+            return true;
+        idleWatch = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+                                    geometryEvent, pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (idleWatch)
+            watched = w;
+        return idleWatch != nullptr;
+    }
+    bool needsSlowWatch() const {
+        return active && cfg.quiet && !gates.hidden && !gates.locked && !gates.off && !gates.excluded &&
+               !gates.suspended &&
+               (gates.paused || gates.fullscreen ||
+                (cat.pose == Sleeping && (cat.reduced || battery || cfg.mode == 0)));
+    }
+    void releaseWhenMoving() {
+        if (owner) {
+            owner->releaseWhenMoving();
+            return;
+        }
+        if (!idleWatch || needsSlowWatch())
+            return;
+        for (auto& p : extras)
+            if (p && p->needsSlowWatch())
+                return;
+        releaseIdleWatch();
     }
     bool full() {
         if (!cfg.quiet)
@@ -359,7 +601,9 @@ struct DesktopPet {
         down = false;
         if (drag) {
             drag = false;
-            cat.drop(release);
+            cat.drop(release, release && cfg.momentum && !(takeShake && shake.reversals)
+                                  ? flick.release(now(), cat.n)
+                                  : 0.);
         }
         if (GetCapture() == pet)
             ReleaseCapture();
@@ -372,18 +616,25 @@ struct DesktopPet {
                                                  TIMER_MODIFY_STATE | SYNCHRONIZE);
         }
         HANDLE next = ms > 0 && ms <= 17 && !battery && smoothTimer ? smoothTimer : standardTimer;
+        if (!next) {
+            PostMessageW(host, WM_CLOSE, 0, 0);
+            return;
+        }
         if (timer != next) {
-            CancelWaitableTimer(timer);
+            if (timer)
+                CancelWaitableTimer(timer);
             timer = next;
         }
         if (!ms) {
+            pacing.next = 0;
             CancelWaitableTimer(timer);
             return;
         }
         LARGE_INTEGER due{};
-        due.QuadPart = -10000LL * ms;
+        due.QuadPart =
+            -pacing.delay100ns(now(), ms, ms == 17 && timer == smoothTimer && !battery && cfg.mode == 3);
 
-        if (!SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, ms >= 500 ? 50 : 0))
+        if (!SetWaitableTimerEx(next, &due, 0, nullptr, nullptr, nullptr, ms >= 500 ? 50 : 0))
             PostMessageW(host, WM_CLOSE, 0, 0);
     }
     void sync(bool force = false) {
@@ -403,6 +654,8 @@ struct DesktopPet {
             shown = false;
             renderer.image.clear();
             renderer.atlas = Tabby{};
+            renderer.atlas.species = cat.species;
+            renderer.atlas.companions = rasterCompanions;
             renderer.last = -1;
             arm(0);
             return;
@@ -418,9 +671,20 @@ struct DesktopPet {
             if (cat.pose == Sleeping && (battery || cfg.mode == 0))
                 idx = first(Sleeping);
             int x = int(std::round(cat.x)), y = int(std::round(cat.y));
+            unsigned coverage = 0;
+            if (cfg.mode == 3 && !battery && !down && !cat.reduced && cat.n <= 320 &&
+                (cat.pose == Walk || cat.pose == Run)) {
+                x = int(std::floor(cat.x));
+                coverage = unsigned(std::lround((cat.x - x) * 256));
+                if (coverage >= 256) {
+                    coverage = 0;
+                    ++x;
+                }
+            }
             if (force || !shown || idx != renderer.last || cat.direction() != renderer.dir ||
-                x != renderer.left || y != renderer.top || cat.n != renderer.image.width) {
-                if (renderer.paint(pet, x, y, cat.n, idx, cat.direction(), force || !shown)) {
+                coverage != renderer.residual || x != renderer.left || y != renderer.top ||
+                cat.n != renderer.image.width) {
+                if (renderer.paint(pet, x, y, cat.n, idx, cat.direction(), force || !shown, coverage)) {
                     double sent = now();
                     intervals[updates % intervals.size()] =
                         presented ? unsigned(std::clamp((sent - presented) * 1e6, 0., 4e9)) : 0;
@@ -456,16 +720,48 @@ struct DesktopPet {
             }
         }
         int ms = gates.frozen() ? 0 : cat.delay(cfg.mode, battery);
-        if (!gates.hidden && !gates.locked && !gates.off && !gates.suspended && cfg.quiet &&
-            (gates.fullscreen || ms == 0 || ms > 2000))
-            ms = 2000;
-        if (perch && !gates.frozen() && (!ms || ms > 350))
-            ms = 350;
+        if (needsSlowWatch()) {
+            if (!watchStill() && (!ms || ms > 2000))
+                ms = 2000;
+        } else if (root().idleWatch)
+            releaseWhenMoving();
+        if (perch && !gates.frozen() && (!ms || ms > 350)) {
+            const bool resting = cat.pose == Sleeping || cat.pose == Sit || cat.reduced;
+            ms = resting && stateWatch && moveWatch ? (battery ? 2000 : 900) : 350;
+        }
         if (toy.win && !gates.frozen())
             ms = std::min(ms, battery || cfg.mode == 0 ? 80 : 39);
+        if (participating() && !gates.frozen()) {
+            if (root().duet.right == cat.species)
+                ms = 0;
+            else
+                ms = battery || cfg.mode == 0 ? 82 : cfg.mode == 3 ? 17 : 42;
+        }
         if (down)
             ms = battery ? 24 : 15;
         arm(ms);
+    }
+    void checkFocus() {
+        if (owner)
+            return;
+        KillTimer(host, 3);
+        const bool watch =
+            cfg.focus.enabled() && !gates.hidden && !gates.off && !gates.locked && !gates.suspended;
+        if (!watch) {
+            gates.excluded = false;
+            return;
+        }
+        HWND w = GetForegroundWindow();
+        // Foreground can be null during activation. Avoid flashing pets during that gap.
+        if (w) {
+            wchar_t cls[64]{};
+            GetClassNameW(w, cls, 64);
+            gates.excluded = w != GetShellWindow() && w != GetDesktopWindow() && !IsIconic(w) &&
+                             wcscmp(cls, L"WorkerW") && wcscmp(cls, L"Progman") &&
+                             wcscmp(cls, L"Shell_TrayWnd") && cfg.focus.hides(w, GetCurrentProcessId());
+        }
+        if (!foreground || (!w && gates.excluded))
+            SetTimer(host, 3, 1500, nullptr);
     }
     void environment(bool resize) {
         if (!ready)
@@ -473,6 +769,10 @@ struct DesktopPet {
         if (resize)
             fit();
         power();
+        if (idleWatch && (watched != GetForegroundWindow() || !cfg.quiet || gates.hidden || gates.off ||
+                          gates.locked || gates.suspended))
+            releaseIdleWatch();
+        checkFocus();
         gates.fullscreen = full();
         last = now();
         checkAt = last + 1.;
@@ -490,14 +790,17 @@ struct DesktopPet {
             cat.carry(false);
         }
         if (drag) {
+            lastDrag = p;
             auto target = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             if (target && target != monitor) {
+                restartStroke(flick, shake, p.x, p.y, now(), GetDpiForWindow(pet), cfg.shake);
                 monitor = target;
                 fit();
             }
             cat.x = p.x - grab.x;
             cat.y = p.y - grab.y;
             double stamp = now();
+            flick.record(p.x, stamp);
             if (takeShake && !cat.shaken && shake.feed(p.x, p.y, stamp)) {
                 cat.carry(true);
                 nextShake = stamp + 3.5;
@@ -511,8 +814,11 @@ struct DesktopPet {
             return;
         bool moved = drag;
         discardDrag(true);
-        if (moved)
+        if (moved) {
             edge(true);
+            if (perch)
+                cat.drift = 0;
+        }
         if (!moved && toy.win) {
             if (!cat.airborne())
                 toy.game.toss(cat);
@@ -533,6 +839,13 @@ struct DesktopPet {
                 party(false);
             checkAt = cur + 1.;
         }
+        if (participating()) {
+            if (gates.frozen() || menu)
+                endDuo();
+            else
+                advanceDuo(elapsed);
+            return;
+        }
         if (!frozen && !gates.frozen() && !menu) {
             if (down) {
                 POINT p{};
@@ -544,6 +857,13 @@ struct DesktopPet {
                 }
             } else {
                 double dt = std::min(elapsed, cat.pose == Sleeping ? 200. : cat.reduced ? 1.5 : .55);
+                if (cfg.focus.avoid && !toy.win && !flight.target.window && !cat.reduced && !cat.pinned &&
+                    (cat.pose == Walk || cat.pose == Run) && cur >= nextPointerCheck) {
+                    nextPointerCheck = cur + .085;
+                    POINT pointer{};
+                    if (GetCursorPos(&pointer))
+                        cat.makeRoom(pointer.x, pointer.y);
+                }
                 auto prev = cat.pose;
                 if (flight.target.window)
                     fly(dt);
@@ -551,10 +871,13 @@ struct DesktopPet {
                     cat.advance(dt);
                 if (toy.win)
                     advanceToy(std::min(dt, .14));
-                else if (perch && cat.pose == Pivot && prev == Walk && cur >= nextLeap && !battery &&
-                         cat.random() < .32) {
-                    nextLeap = cur + 22;
-                    leap();
+                else if (cfg.ledges && cfg.explore && !battery && cfg.mode != 0 && !cfg.pin && !cfg.reduce &&
+                         !flight.target.window && cur >= nextLeap &&
+                         ((cat.pose == Pivot && prev == Peer) || (cat.pose == Walk && cat.clock > 1.15))) {
+                    // At most one bounded discovery pass per cooldown, never per animation frame.
+                    nextLeap = cur + 27 + cat.random() * 22;
+                    if (!leap() && !perch && cat.random() < .3)
+                        cat.begin(Listen);
                 }
                 if (perch && cur >= edgeCheck) {
                     edgeCheck = cur + .16;
@@ -569,6 +892,8 @@ struct DesktopPet {
     void apply(bool save) {
         active = (cfg.animals & 1u) != 0;
         cat.speed = cfg.speed(Ginger);
+        if (cfg.explore && nextLeap == 0)
+            nextLeap = now() + 3.5 + cat.random() * 4;
         if (save)
             panel.error = false;
         panel.recovery = store.recovered;
@@ -587,11 +912,15 @@ struct DesktopPet {
     void command(int id) {
         if (closing)
             return;
+        if (id == TogetherNow && root().duet.active())
+            return;
+        if (root().duet.active() && id != AboutPage && id != SettingsPage && id != Gallery)
+            endDuo();
         if (id == EndGame) {
             stopGames();
             return;
         }
-        bool special = (id >= ToyBall && id <= ShakeOffNow);
+        bool special = (id >= ToyBall && id <= NuzzleNow);
         if (owner && !special &&
             !(id == Nap || id == WakeUp || id == SitNow || id == WalkNow || id == RunNow || id == JumpNow ||
               id == PlayNow || id == PetNow || id == Here || (id >= FeedNow && id <= SniffNow))) {
@@ -602,6 +931,14 @@ struct DesktopPet {
             (special || (id >= WakeUp && id <= Here) || id == Nap || (id >= FeedNow && id <= SniffNow))) {
             if (auto lead = firstActive())
                 lead->command(id);
+            return;
+        }
+        if (id == TogetherNow) {
+            if (!invite(false) && canJoin()) {
+                cat.begin(Listen);
+                last = now();
+                sync();
+            }
             return;
         }
         if (id >= ToyBall && id <= ToyLaser) {
@@ -630,7 +967,7 @@ struct DesktopPet {
         if (id == SleepAll)
             stopGames();
         if (id == Nap || (id >= WakeUp && id <= Here) || (id >= FeedNow && id <= SniffNow) ||
-            (id >= WiggleNow && id <= ShakeOffNow)) {
+            (id >= WiggleNow && id <= NuzzleNow)) {
             toy.close();
             if (flight.target.window) {
                 detach();
@@ -659,12 +996,14 @@ struct DesktopPet {
         }
         bool save = false;
         switch (id) {
+        case SaveBehavior:
+        case SaveFocus:
         case SavePets:
             apply(true);
             return;
         case Gallery:
             panel.open(false);
-            if (panel.hwnd && !panel.gallery)
+            if (panel.hwnd && !panel.gallery && !panel.focusPage && !panel.behaviorPage)
                 panel.galleryCommand(Gallery);
             return;
         case Solo:
@@ -673,6 +1012,8 @@ struct DesktopPet {
             return;
         case Ledges:
             cfg.ledges ^= 1;
+            if (!cfg.ledges)
+                cfg.explore = 0;
             apply(true);
             return;
         case SleepAll:
@@ -703,12 +1044,14 @@ struct DesktopPet {
         case FocusMode:
             if (SetTimer(host, 2, 15 * 60 * 1000, nullptr)) {
                 gates.hidden = true;
+                checkFocus();
                 party(false);
             }
             break;
         case Visibility:
             KillTimer(host, 2);
             gates.hidden = !gates.hidden;
+            checkFocus();
             gates.fullscreen = full();
             party(false);
             break;
@@ -789,6 +1132,15 @@ struct DesktopPet {
         case RunNow:
             cat.requestGait(Run);
             break;
+        case BowNow:
+            cat.begin(Bow);
+            break;
+        case PeerNow:
+            cat.begin(Peer);
+            break;
+        case NuzzleNow:
+            cat.begin(Nuzzle);
+            break;
         case WiggleNow:
             cat.begin(Wiggle);
             break;
@@ -814,7 +1166,7 @@ struct DesktopPet {
             cat.begin(Sniff);
             break;
         case SitNow:
-            cat.begin(Sit);
+            cat.easeTo(Sit);
             break;
         case PetNow:
             cat.begin(Happy);
@@ -822,6 +1174,7 @@ struct DesktopPet {
         case Here: {
             if (owner) {
                 owner->gates.hidden = false;
+                owner->checkFocus();
                 owner->party(false);
             }
             KillTimer(host, 2);
@@ -834,6 +1187,7 @@ struct DesktopPet {
                 cat.y = p.y - cat.n / 2;
                 cat.begin(Fall);
                 gates.hidden = false;
+                checkFocus();
                 if (!owner)
                     party(false);
             }
@@ -917,9 +1271,14 @@ struct DesktopPet {
                                  : 0),
                         ToyBall + j, toys[j]);
         AppendMenuW(games, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(games, MF_STRING | (subject && subject->invite(false, true) ? 0 : MF_GRAYED), TogetherNow,
+                    t(L"Play together", L"العب مع رفيق"));
         AppendMenuW(games, MF_STRING, EndGame, t(L"Stop game", L"إنهاء اللعبة"));
-        AppendMenuW(m, MF_POPUP, UINT_PTR(games), t(L"Games  ·  20 s", L"الألعاب  ·  20 ثانية"));
+        AppendMenuW(m, MF_POPUP, UINT_PTR(games), t(L"Games", L"الألعاب"));
         HMENU tricks = CreatePopupMenu();
+        AppendMenuW(tricks, MF_STRING, BowNow, t(L"Play bow", L"دعوة للعب"));
+        AppendMenuW(tricks, MF_STRING, PeerNow, t(L"Peek over edge", L"نظرة من الحافة"));
+        AppendMenuW(tricks, MF_STRING, NuzzleNow, t(L"Rub cheek", L"حكّ الخد"));
         AppendMenuW(tricks, MF_STRING, WiggleNow, t(L"Wiggle and pounce", L"تأهّب وانقضاض"));
         AppendMenuW(tricks, MF_STRING, ReachNow, t(L"High five", L"رفع الكف"));
         AppendMenuW(tricks, MF_STRING, ShakeOffNow, t(L"Shake off", L"نفض الفرو"));
@@ -966,6 +1325,8 @@ struct DesktopPet {
         case edgeMessage:
             pendingEdge = false;
             if (perch && !gates.frozen() && !closing) {
+                if (participating() && !safeHere())
+                    endDuo();
                 edge(false);
                 sync();
             }
@@ -978,15 +1339,18 @@ struct DesktopPet {
             break;
         case WM_LBUTTONDOWN:
             if (!gates.frozen() && !cfg.pass) {
+                if (participating())
+                    endDuo();
                 grab = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
                 start = grab;
                 ClientToScreen(w, &start);
                 heldAt = now();
                 pressFeedback = cat.pose != Sleeping && !cat.airborne();
-                takeShake = !cat.reduced && heldAt >= nextShake;
+                takeShake = cfg.shake && !cat.reduced && heldAt >= nextShake;
                 int dpi = GetDpiForWindow(w);
                 dragThreshold = std::max(2, MulDiv(2, dpi, 96));
-                shake.reset(start.x, start.y, heldAt, dpi);
+                lastDrag = start;
+                restartStroke(flick, shake, start.x, start.y, heldAt, dpi, cfg.shake);
                 down = true;
                 SetCapture(w);
                 sync();
@@ -1009,15 +1373,15 @@ struct DesktopPet {
                 heldAt = now();
                 move(p);
                 sync();
-            } else if (!toy.win && !gates.frozen() && !cfg.pass && !cat.airborne() && cat.pose != Sleeping &&
-                       now() > hoverAt) {
+            } else if (!toy.win && !participating() && !gates.frozen() && !cfg.pass && !cat.airborne() &&
+                       cat.pose != Sleeping && now() > hoverAt) {
                 TRACKMOUSEEVENT e{sizeof e, TME_HOVER, w, 155};
                 TrackMouseEvent(&e);
             }
             return 0;
         case WM_MOUSEHOVER:
-            if (!toy.win && !down && !gates.frozen() && !cat.airborne() && cat.pose != Sleeping &&
-                now() > hoverAt) {
+            if (!toy.win && !participating() && !down && !gates.frozen() && !cat.airborne() &&
+                cat.pose != Sleeping && now() > hoverAt) {
                 hoverAt = now() + 2.2;
                 command(PetNow);
             }
@@ -1065,6 +1429,10 @@ struct DesktopPet {
                 command(Visibility);
             return 0;
         case WM_TIMER:
+            if (wp == 3) {
+                environment(false);
+                return 0;
+            }
             if (wp == 2) {
                 KillTimer(w, 2);
                 if (gates.hidden)
@@ -1122,6 +1490,32 @@ struct DesktopPet {
                 return toy.game.contacts;
             case 22:
                 return toy.game.tosses;
+            case 24:
+                return duet.stage;
+            case 25:
+                return greetings;
+            case 26:
+                return chases;
+            case 27:
+                return battery;
+            case 28:
+                return cfg.social;
+            case 29:
+                return cfg.explore;
+            case 30:
+                return cfg.momentum;
+            case 31:
+                return cfg.shake;
+            case 32:
+                return cfg.ledges;
+            case 33:
+                return liveCorrections;
+            case 34:
+                return evasions;
+            case 35:
+                return int(cat.facing);
+            case 36:
+                return int(renderer.last);
             case 23:
                 return moveWatch != nullptr && stateWatch != nullptr;
             case 14:
@@ -1147,6 +1541,17 @@ struct DesktopPet {
                 if (p->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && p->DataLength == 4)
                     gates.off = (p->Data[0] == 0);
             }
+            if (wp == PBT_POWERSETTINGCHANGE && lp) {
+                auto setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lp);
+                if (setting->PowerSetting == GUID_ACDC_POWER_SOURCE && setting->DataLength == sizeof(DWORD)) {
+                    DWORD code{};
+                    memcpy(&code, setting->Data, sizeof code);
+                    if (code <= 2)
+                        source = int(code);
+                }
+            }
+            if (wp == PBT_APMPOWERSTATUSCHANGE || wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)
+                source = -1;
             if (wp == PBT_APMSUSPEND)
                 gates.suspended = true;
             if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)
@@ -1158,6 +1563,7 @@ struct DesktopPet {
             environment(true);
             return 0;
         case refresh:
+            pendingWatch = false;
             environment(wp != 0);
             return 0;
         case WM_CLOSE:
@@ -1216,8 +1622,11 @@ struct DesktopPet {
                 p.reset();
         if (registeredKey)
             UnregisterHotKey(host, 100 + registeredKey);
+        releaseIdleWatch();
         if (foreground)
             UnhookWinEvent(foreground);
+        if (powerSource)
+            UnregisterPowerSettingNotification(powerSource);
         if (display)
             UnregisterPowerSettingNotification(display);
         if (host)
@@ -1254,8 +1663,20 @@ void CALLBACK platformEvent(HWINEVENTHOOK hook, DWORD, HWND w, LONG obj, LONG ch
         if (p)
             queue(*p);
 }
+void CALLBACK geometryEvent(HWINEVENTHOOK hook, DWORD, HWND w, LONG obj, LONG child, DWORD, DWORD) {
+    if (app && app->ready && !app->closing && hook == app->idleWatch && w && w == app->watched &&
+        obj == OBJID_WINDOW && child == CHILDID_SELF && !app->pendingWatch) {
+        bool changed = app->gates.fullscreen != app->full();
+        for (auto& p : app->extras)
+            if (p && p->gates.fullscreen != p->full())
+                changed = true;
+        if (changed)
+            app->pendingWatch = PostMessageW(app->host, refresh, 0, 0) != FALSE;
+    }
+}
 void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
-    if (app && app->ready && !app->gates.hidden && !app->gates.off && !app->gates.locked && app->cfg.quiet)
+    if (app && app->ready && !app->gates.hidden && !app->gates.off && !app->gates.locked &&
+        !app->gates.suspended && (app->cfg.quiet || app->cfg.focus.enabled()))
         PostMessageW(app->host, refresh, 0, 0);
 }
 bool DesktopPet::init() {
@@ -1304,6 +1725,7 @@ bool DesktopPet::init() {
                           L"TinyPaws", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr, instance, this);
     if (!pet)
         return false;
+    renderer.atlas.companions = rasterCompanions;
     panel.controller = host;
     panel.previewSource = rasterCompanions;
     panel.cfg = &cfg;
@@ -1313,12 +1735,14 @@ bool DesktopPet::init() {
     fit(true);
     cat.begin(Walk);
     ready = true;
+    foreground = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundEvent,
+                                 0, 0, WINEVENT_OUTOFCONTEXT);
     apply(false);
     display =
         RegisterPowerSettingNotification(host, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+    powerSource =
+        RegisterPowerSettingNotification(host, &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
     WTSRegisterSessionNotification(host, NOTIFY_FOR_THIS_SESSION);
-    foreground = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundEvent,
-                                 0, 0, WINEVENT_OUTOFCONTEXT);
     tray();
     return true;
 }

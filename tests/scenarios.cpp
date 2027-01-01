@@ -131,7 +131,7 @@ void uia(HWND panel) {
             focusable++;
     }
     printf("UIA total=%d named_visible=%d focusable_visible=%d\n", count, named, focusable);
-    check(named >= 13 && focusable >= 13, "UIA buttons");
+    check(named >= 15 && focusable >= 15, "UIA buttons");
 }
 void keyboard(TestSession& target) {
     HWND panel = target.panel();
@@ -140,7 +140,7 @@ void keyboard(TestSession& target) {
         return;
     }
     std::set<int> ids;
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 16; i++) {
         HWND focus = target.focus();
         if (!focus || !IsChild(panel, focus))
             break;
@@ -150,7 +150,7 @@ void keyboard(TestSession& target) {
         Sleep(55);
     }
     printf("Tab stop count %zu\n", ids.size());
-    check(ids.size() == 13, "tab navigation");
+    check(ids.size() == 15 && ids.count(FocusPage) && ids.count(Behavior), "tab navigation");
     uia(panel);
     if (HWND focus = target.focus())
         PostMessageW(focus, WM_KEYDOWN, VK_ESCAPE, 1);
@@ -250,7 +250,7 @@ int wmain(int argc, wchar_t** argv) {
     simulate = argc == 2 && !wcscmp(argv[1], L"--simulate-display");
     using namespace paws;
     if (GetFileAttributesW(L"portable.mode") == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesW(L"TinyPaws-03a1") != INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(L"TinyPaws-05a1") != INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"TinyPaws.exe") == INVALID_FILE_ATTRIBUTES)
         return 2;
     HANDLE busy = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TinyPaws.DesktopPet.alpha1");
@@ -308,6 +308,98 @@ int wmain(int argc, wchar_t** argv) {
         click(TogglePet);
         click(SavePets);
         check(t.get(14) == 3 && t.get(17) == 0 && !t.get(9), "save both pets");
+        click(Behavior);
+        check(t.focus() == GetDlgItem(w, SocialOption), "behavior first tab");
+        click(ExploreOption);
+        click(ShakeOption);
+        click(SocialOption);
+        check(!t.get(29) && t.get(28) == 1 && t.get(31) == 1, "draft does not mutate settings");
+        click(CancelBehavior);
+        check(!t.get(29) && t.get(28) == 1 && !t.get(32) && !GetDlgItem(w, SocialOption) &&
+                  t.focus() == GetDlgItem(w, Behavior),
+              "behavior cancel");
+        click(Behavior);
+        std::set<int> options;
+        for (int step = 0; step < 8; step++) {
+            auto control = t.focus();
+            if (!control || !IsChild(w, control))
+                break;
+            options.insert(GetDlgCtrlID(control));
+            PostMessageW(control, WM_KEYDOWN, VK_TAB, 1);
+            PostMessageW(control, WM_KEYUP, VK_TAB, 0xc0000001);
+            Sleep(66);
+        }
+        check(options.size() == 7 && options.count(SaveBehavior) && options.count(SurfaceOption) &&
+                  options.count(ExploreOption),
+              "seven behavior tab stops");
+        click(SocialOption);
+        click(MomentumOption);
+        click(ShakeOption);
+        click(ExploreOption);
+        click(SaveBehavior);
+        check(t.get(28) == 0 && t.get(29) == 1 && t.get(30) == 0 && t.get(31) == 2 && t.get(32) == 1 &&
+                  !t.get(9),
+              "behavior applied with linked ledges");
+        click(Behavior);
+        click(SurfaceOption);
+        click(SaveBehavior);
+        check(t.get(29) == 0 && t.get(32) == 0 && !t.get(9), "turning edges off also disables exploration");
+        click(FocusPage);
+        auto edit = GetDlgItem(w, AppInput0);
+        check(edit && t.focus() == edit, "focus first edit");
+        check(send(edit, WM_SETTEXT, 0, LPARAM(L"bad/path.exe")) == TRUE, "invalid fixture");
+        click(SaveFocus);
+        check(edit == GetDlgItem(w, AppInput0) && t.focus() == edit, "path refused");
+        check(send(edit, WM_SETTEXT, 0, LPARAM(L"Scenarios.exe")) == TRUE, "first name");
+        auto second = GetDlgItem(w, AppInput0 + 1);
+        check(send(second, WM_SETTEXT, 0, LPARAM(L"scenarios.EXE")) == TRUE, "duplicate fixture");
+        click(SaveFocus);
+        check(t.focus() == second && IsWindowVisible(second), "duplicate refused");
+        check(send(second, WM_SETTEXT, 0, LPARAM(L"محرر.exe")) == TRUE, "Arabic app");
+        click(AvoidPointer);
+        click(SaveFocus);
+        check(!GetDlgItem(w, AppInput0) && t.focus() == GetDlgItem(w, FocusPage) && !t.get(9),
+              "focus save and release");
+        click(FocusPage);
+        std::set<int> stops;
+        for (int step = 0; step < 8; step++) {
+            HWND control = t.focus();
+            if (!control || !IsChild(w, control))
+                break;
+            stops.insert(GetDlgCtrlID(control));
+            PostMessageW(control, WM_KEYDOWN, VK_TAB, 1);
+            PostMessageW(control, WM_KEYUP, VK_TAB, 0xc0000001);
+            Sleep(60);
+        }
+        check(stops.size() == 7 && stops.count(SaveFocus) && stops.count(AppInput0 + 3),
+              "focus seven tab stops");
+        click(CancelFocus);
+        HWND fixture = CreateWindowExW(0, L"STATIC", L"Focus fixture", WS_CAPTION | WS_VISIBLE, 15, 15, 330,
+                                       140, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        check(fixture != nullptr, "private focus fixture");
+        if (fixture) {
+            Store actual{L"TinyPaws-05a1"};
+            auto rules = actual.load().focus;
+            check(!actual.blocked && rules.invalidSlot() == -1 && rules.hides(fixture, t.child.dwProcessId) &&
+                      !rules.hides(t.pet, t.child.dwProcessId) && !rules.hides(nullptr, t.child.dwProcessId),
+                  "saved rules match real fixture executable and spare pet");
+            SetForegroundWindow(fixture);
+            Sleep(450);
+            if (GetForegroundWindow() == fixture) {
+                check(!IsWindowVisible(t.pet), "exclude foreground app");
+                int wakes = t.get(1), draws = t.get(0);
+                Sleep(2150);
+                check(t.get(1) == wakes && t.get(0) == draws, "excluded suspends timer and rendering");
+                SetForegroundWindow(w);
+                Sleep(450);
+                if (GetForegroundWindow() == w)
+                    check(IsWindowVisible(t.pet), "focus resume");
+                else
+                    puts("BLOCK private desktop focus resume");
+            } else
+                puts("BLOCK private desktop foreground unavailable for focus");
+            DestroyWindow(fixture);
+        }
         t.act(Solo);
         send(w, WM_CLOSE, 0);
         t.act(Pin);
@@ -335,11 +427,16 @@ int wmain(int argc, wchar_t** argv) {
             return 9;
         check(t.get(5) == 97, "persisted through restart");
     }
-    Store s{L"TinyPaws-03a1"};
+    Store s{L"TinyPaws-05a1"};
     auto prefs = s.load();
     check(!wcscmp(prefs.profiles[0].name, L"مشمش") && !wcscmp(prefs.profiles[1].name, L"Moon & Star") &&
               prefs.profiles[0].pace == 1 && prefs.profiles[1].pace == 3,
           "independent names and pace after restart");
+    check(prefs.focus.avoid == 1 && prefs.focus.matches(L"scenarios.exe") &&
+              prefs.focus.matches(L"محرر.exe") && !prefs.focus.apps[2][0] && !prefs.focus.apps[3][0],
+          "focus persists after restart");
+    check(prefs.social == 0 && !prefs.explore && !prefs.ledges && !prefs.momentum && prefs.shake == 2,
+          "behavior settings survive restart");
     if (s.current < 0 || prefs.size != 97 || s.blocked)
         return 10;
     // Damage only the newest slot just created in this empty test-owned profile.

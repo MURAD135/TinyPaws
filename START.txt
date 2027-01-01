@@ -1,12 +1,40 @@
-TinyPaws v0.3.0-alpha.1 | Windows x64 | Alpha
+TinyPaws v0.5.0-alpha.1 | Windows x64 | Internal preview
 Created & Developed by Murad Adnan Khayoon
 إنشاء وتطوير مراد عدنان خيون
 Copyright © 2026 Murad Adnan Khayoon.
 
-Extract the complete ZIP into a writable folder and run TinyPaws.exe.
-Click the tray icon for settings. Right-click the pet for games and window options.
-Choose Exit from the tray to quit. The file portable.mode keeps settings beside the executable.
+Extract the entire ZIP to a writable folder. Run TinyPaws.exe.
+Click the orange cat to pet it, double-click to play, drag to move.
+Right-click the cat or the notification-area icon for controls.
+Click the tray icon for settings. Click the size number to jump between presets.
+If clicks pass through the cat, turn Click through off from the tray.
+Exit from the tray. Only one instance runs at a time.
+The portable.mode file selects the local TinyPaws-05a1 folder for settings.
+The standalone EXE uses %LOCALAPPDATA%\TinyPaws-05a1.
+No account, downloads or installer. Unsigned alpha. No public distribution.
 
-فك الضغط كاملًا في مجلد قابل للكتابة وشغّل TinyPaws.exe.
-انقر على أيقونة الساعة للإعدادات، وعلى الحيوان بالزر الأيمن للألعاب والنوافذ.
-اختر خروج من أيقونة الساعة لإغلاق التطبيق. تُحفظ الإعدادات بجانب البرنامج في النسخة المحمولة.
+فكّ الضغط كاملًا في مجلد قابل للكتابة وشغّل TinyPaws.exe.
+انقر على القط للمداعبة، وانقر مرتين للعب، واسحبه لتغيير مكانه.
+اضغط بالزر الأيمن على القط أو أيقونته قرب الساعة لعرض الأوامر والخروج.
+افتح الإعدادات بنقرة على الأيقونة. اضغط رقم الحجم للتنقل بين المقاسات.
+يمكن إلغاء تمرير النقرات من قائمة الأيقونة. نسخة تجريبية محلية غير موقعة.
+Right-click the tray icon and choose My pets to add or remove companions.
+While holding a pet, shake it left and right a few times, then release.
+Reduce motion disables dizziness. Activity changes pace independently of frame rate.
+اختر «حيواناتي» من القائمة لتفعيل كل حيوان أو إزالته. يرجع خيار «القط البرتقالي فقط» إلى أخف إعداد.
+أمسك الحيوان ورجّه يمينًا ويسارًا عدة مرات بسرعة ثم أفلته. يتعافى تلقائيًا. يعطّل تقليل الحركة الدوار.
+من «النوافذ» فعّل «استخدام حواف النوافذ الظاهرة». أفلت الحيوان فوق نافذة عادية ثم اختر «اقفز إلى نافذة قريبة» عند وجود حافة مناسبة. خيار العودة ينزله إلى الشريط.
+من «الألعاب» اختر لعبة ثم انقر على الحيوان لرميها من جديد. الليزر يتبع المؤشر قرب أرضية الحركة. تنتهي اللعبة بعد 20 ثانية أو بالأمر «إنهاء اللعبة». ألغِ التثبيت وتقليل الحركة قبل اللعب.
+Right-click the pet, select Windows > Use visible window edges, then drop above a visible non-maximized window. Use Jump to nearby window or Back to taskbar.
+Choose Games to play for 20 seconds. Tap the pet to toss again. Move the cursor for the laser dot. Stop manually with Stop game. Unpin and turn off Reduce motion to play.
+
+Settings > My pets. Select a portrait, choose visibility, name and activity, then save. Cancel discards the entire draft.
+من الإعدادات افتح حيواناتي، اختر صورة الحيوان وعدّل ظهوره واسمه ونشاطه ثم احفظ. يلغي زر الإلغاء المسودة كلها.
+
+Open Settings > Focus to hide pets while a listed app is in front. Enter a file name such as Editor.exe. Clear a field to remove it. Keep away from pointer is optional.
+A quick horizontal sweep while carrying adds a short glide. Hold still before releasing for precise placement.
+من «الإعدادات» اختر «التركيز» وأدخل اسمًا مثل Editor.exe لإخفاء الحيوانات حين يكون التطبيق في المقدمة. امسح الخانة لإلغاء الاستثناء. يمكنك تفعيل الابتعاد عن المؤشر.
+لإضافة دفعة قصيرة اسحب الحيوان بسرعة أفقيًا في الهواء وأفلته. لتحديد المكان بدقة توقّف لحظة قبل الإفلات.
+
+0.5 · Open Settings > Behavior. Enable window edges or automatic exploration. Pair up two awake pets on the same surface using Games > Play together. Right-click > More actions for a bow, a cheek rub or a peek. A held pause before dropping prevents a glide. Shake sensitivity and momentum are independent. Reduce motion takes priority.
+افتح الإعدادات ثم «السلوك» لتعديل الاندفاع وحساسية الرجّ والنوافذ. اختر حيوانين مستيقظين على السطح نفسه وافتح «الألعاب» ثم «العب مع رفيق». جرّب «حركات إضافية» للانحناء وحك الخد والنظر من الحافة. عند تفعيل الاستكشاف يمكن للحيوان القفز تلقائيًا بين النوافذ المناسبة. ألغِ خيار الحواف للعودة إلى الشريط.

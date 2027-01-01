@@ -26,10 +26,75 @@ struct Profile {
         return true;
     }
 };
+struct FocusRules {
+    static constexpr int slots = 4, capacity = 64;
+    wchar_t apps[slots][capacity]{};
+    uint32_t avoid{};
+    bool enabled() const {
+        for (auto& name : apps)
+            if (*name)
+                return true;
+        return false;
+    }
+    static bool same(const wchar_t* a, const wchar_t* b) {
+        return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+    }
+    int invalidSlot() const {
+        for (int i = 0; i < slots; i++) {
+            const auto& name = apps[i];
+            if (name[capacity - 1])
+                return i;
+            const auto n = wcslen(name);
+            for (auto j = n; j < capacity; j++)
+                if (name[j])
+                    return i;
+            if (!n)
+                continue;
+            if (n < 5 || name[0] == L'.' || name[0] == L' ' || !same(name + n - 4, L".exe") ||
+                wcspbrk(name, L"\\/:*?\"<>|") || same(name, L"TinyPaws.exe"))
+                return i;
+            for (auto c : name) {
+                if (!c)
+                    break;
+                if (c < 32 || (c >= 127 && c <= 160) || c == 0xad || c == 0x61c || c == 0xfeff ||
+                    (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) ||
+                    (c >= 0x2060 && c <= 0x206f) || IS_HIGH_SURROGATE(c) || IS_LOW_SURROGATE(c))
+                    return i;
+            }
+            for (int j = 0; j < i; j++)
+                if (same(name, apps[j]))
+                    return i;
+        }
+        return -1;
+    }
+    bool matches(const wchar_t* path) const {
+        auto slash = wcsrchr(path, L'\\');
+        for (const auto& name : apps)
+            if (*name && same(name, slash ? slash + 1 : path))
+                return true;
+        return false;
+    }
+    // Called for the foreground window only. Never save the process path or read window contents.
+    bool hides(HWND w, DWORD petProcess) const {
+        DWORD pid{};
+        if (!w || !enabled() || !GetWindowThreadProcessId(w, &pid) || pid == petProcess)
+            return false;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process)
+            return false;
+        wchar_t image[1024]{};
+        DWORD n = 1024;
+        bool ok = QueryFullProcessImageNameW(process, 0, image, &n) != FALSE;
+        CloseHandle(process);
+        return ok && matches(image);
+    }
+};
 struct Settings {
     uint32_t magic = 0x31575054, version = 1, generation = 0, size = 64, mode = 1, arabic = 0, theme = 0;
     uint32_t pass = 0, reduce = 0, quiet = 1, pin = 0, animals = 1, activity = 1, ledges = 0, hotkey = 0;
+    uint32_t social = 1, explore = 0, momentum = 1, shake = 1;
     Profile profiles[5]{};
+    FocusRules focus{};
     uint32_t check = 0;
     double speed(int i) const {
         const auto v = profiles[i].pace ? profiles[i].pace - 1 : activity;
@@ -48,10 +113,12 @@ struct Settings {
                 return false;
         return magic == 0x31575054 && version == 1 && size >= 24 && size <= 160 && mode <= 3 && arabic < 2 &&
                theme < 3 && pass < 2 && reduce < 2 && quiet < 2 && pin < 2 && animals < 32 && activity < 3 &&
-               ledges < 2 && hotkey < 4 && generation > 0 && check == digest();
+               ledges < 2 && hotkey < 4 && social < 2 && explore < 2 && (!explore || ledges) &&
+               momentum < 2 && shake < 4 && focus.avoid < 2 && focus.invalidSlot() < 0 && generation > 0 &&
+               check == digest();
     }
 };
-static_assert(sizeof(Settings) == 324);
+static_assert(sizeof(Settings) == 856);
 struct Store {
     std::wstring dir;
     bool blocked = false, recovered = false, portable = false;
@@ -88,7 +155,7 @@ struct Store {
             dir = base;
             CoTaskMemFree(base);
         }
-        dir += L"\\TinyPaws-03a1";
+        dir += L"\\TinyPaws-05a1";
         return true;
     }
     bool folder() const {

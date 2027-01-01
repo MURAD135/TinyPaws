@@ -121,11 +121,15 @@ struct Search {
         return result;
     }
 };
-// A fixed landing point. Revalidate the real support on contact, never snap onto a moving target.
+// Ballistic baseline with a small, continuous steering correction. The target
+// is refreshed by handle only. The trajectory never enumerates other windows.
 struct Flight {
+    static constexpr double coil = .105;
     Platform target{};
-    double x0{}, y0{}, x1{}, y1{}, age{}, duration{}, arch{};
+    double x0{}, y0{}, x1{}, y1{}, age{}, duration{}, arch{}, gravity{}, launch{}, shiftX{}, shiftY{},
+        targetVX{};
     void begin(Cat& c, Area desk, Platform goal) {
+        *this = {};
         target = goal;
         x0 = c.x;
         y0 = c.y;
@@ -133,28 +137,59 @@ struct Flight {
         y1 = goal.bounds.top - c.n;
         double distance = std::hypot(x1 - x0, y1 - y0) / c.n;
         duration = std::clamp(.56 + .115 * distance, .60, 1.22);
-        arch = std::min((.85 + .17 * distance) * c.n, std::min(y0, y1) - desk.y);
-        // The sharper of the two endpoints needs enough lift to clear the higher ledge.
-        arch = std::max(0., arch);
-        age = 0;
+        arch = std::max(0., std::min((.85 + .17 * distance) * c.n, std::min(y0, y1) - desk.y));
+        const double top = std::min(y0, y1) - arch;
+        double up = std::sqrt(y0 - top), down = std::sqrt(y1 - top), rate = (up + down) / duration;
+        gravity = 2 * rate * rate;
+        launch = -2 * up * rate;
         c.area = desk;
         c.begin(Jump);
-        c.facing = x1 < x0 ? -1 : 1;
+        if (std::abs(x1 - x0) > .02 * c.n)
+            c.facing = x1 < x0 ? -1 : 1;
+    }
+    double remaining() const { return duration - std::clamp(age - coil, 0., duration); }
+    bool track(const Cat& c, Platform goal) {
+        if (goal.window != target.window || goal.process != target.process || goal.thread != target.thread ||
+            goal.right - goal.left < c.n || goal.bounds.top < c.area.y + c.n ||
+            goal.bounds.top >= c.area.bottom)
+            return false;
+        const auto desired = std::clamp(target.x + goal.bounds.left - target.bounds.left, double(goal.left),
+                                        double(goal.right - c.n));
+        double dy = goal.bounds.top - c.n - y1;
+        if (std::hypot(desired - x1, dy) > 1.85 * c.n ||
+            std::hypot(desired - x1 - shiftX, dy - shiftY) > 2. + 3.5 * c.n * remaining() ||
+            std::abs(desired - x0) > 5.5 * c.n)
+            return false;
+        goal.x = desired;
+        target = goal;
+        return true;
     }
     bool step(Cat& c, double dt) {
-        age += dt;
-        double t = std::clamp((age - .105) / duration, 0., 1.);
-        double u = Cat::smooth(t);
-        c.x = x0 + (x1 - x0) * t;
-        c.y = y0 + (y1 - y0) * u - 4 * arch * t * (1 - t);
-        c.velocity = ((y1 - y0) * 6 * t * (1 - t) - 4 * arch * (1 - 2 * t)) / duration;
-        if (t > .05 && c.velocity >= 0 && c.pose == Jump) {
+        if (!(dt > 0.) || !std::isfinite(dt))
+            return false;
+        double was = std::clamp(age - coil, 0., duration);
+        age = std::min(age + dt, duration + coil);
+        bool contact = age >= duration + coil;
+        double t = contact ? duration : std::clamp(age - coil, 0., duration);
+        double fraction = contact ? 1. : (t - was) / (duration - was);
+        const double beforeX = c.x, prevShiftY = shiftY;
+        shiftX += (target.x - x1 - shiftX) * fraction;
+        shiftY += (target.bounds.top - c.n - y1 - shiftY) * fraction;
+        c.x = x0 + (x1 - x0) * t / duration + shiftX;
+        c.y = y0 + launch * t + gravity * t * t * .5 + shiftY;
+        if (contact) {
+            c.x = target.x;
+            c.y = target.bounds.top - c.n;
+        }
+        c.velocity = launch + gravity * t + (t > was ? (shiftY - prevShiftY) / (t - was) : 0.);
+        targetVX = (c.x - beforeX) / dt;
+        if (t > .04 && c.velocity >= 0 && c.pose == Jump) {
             c.pose = Fall;
             c.clock = 0;
         }
         c.clock += dt;
         c.bound();
-        return t >= 1;
+        return contact;
     }
 };
 } // namespace paws

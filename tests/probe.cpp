@@ -13,6 +13,7 @@
 #include "poses.hpp"
 #include "storage.hpp"
 #include "simulation.hpp"
+#include "together.hpp"
 using namespace paws;
 using namespace std::chrono;
 static double sec() {
@@ -102,7 +103,8 @@ struct Sample {
         fflush(f);
     }
 };
-static void sample(bool soak, bool simulate) {
+static int windows();
+static void sample(bool soak, bool simulate, bool duo = false) {
     FILE* f{};
     fopen_s(&f, soak ? "endurance.csv" : "samples.csv", "wx");
     if (!f) {
@@ -112,6 +114,13 @@ static void sample(bool soak, bool simulate) {
     fprintf(f, "case,elapsed_s,dt_s,cpu_pct,core_pct,ws_B,pws_B,private_B,threads,handles,gdi,user,ioRead_B,"
                "ioWrite_B,updates,timerSignals,pose,systemBusy_pct,drawErrors\n");
     if (soak) {
+        if (duo) {
+            action(Pets1);
+            verify(windows() == 2 && metric(14) == 3, "two active pets at start");
+            action(TogetherNow);
+            verify(metric(24) != 0, "first invitation");
+        }
+        const int seconds = duo ? 7200 : 1800, minimum = duo ? 719 : 179;
         Sleep(2000);
         Sample previous{};
         if (!previous.read()) {
@@ -122,7 +131,7 @@ static void sample(bool soak, bool simulate) {
         }
         double start = previous.time;
         int n = 0, concealed = 0, repeatSignals = 0;
-        while (previous.time - start < 1800) {
+        while (previous.time - start < seconds) {
             // Account for sampler cost, including the process/thread snapshot and file flush.
             // Never fabricate samples for missed deadlines or extend a stall to hide a coverage gap.
             const double wait = previous.time + 10.0 - sec();
@@ -133,9 +142,11 @@ static void sample(bool soak, bool simulate) {
                 verify(false, "sample");
                 break;
             }
-            s.report(f, "autonomous", previous, start);
+            s.report(f, duo ? "two-autonomous" : "autonomous", previous, start);
             ++n;
             bool visible = IsWindowVisible(pet) != FALSE;
+            if (duo && visible && (windows() != 2 || metric(14) != 3))
+                verify(false, "partner disappeared");
             if (!visible) {
                 ++concealed;
                 // Exercise a synthetic display restoration only in the explicitly simulated run.
@@ -159,7 +170,12 @@ static void sample(bool soak, bool simulate) {
         printf("endurance samples=%d wall=%.3f hiddenSamples=%d repeatDisplaySignals=%d\n", n,
                previous.time - start, concealed, repeatSignals);
         verify(concealed <= 3, "isolated visibility coverage");
-        verify(previous.time - start >= 1800 && n >= 179 && previous.draws > 100, "coverage");
+        if (duo) {
+            printf("duo greetings=%d chases=%d\n", metric(25), metric(26));
+            verify(metric(25) > 0 && metric(26) > 0 && windows() == 2,
+                   "pair retained through extended trial");
+        }
+        verify(previous.time - start >= seconds && n >= minimum && previous.draws > 100, "coverage");
     } else {
         struct Case {
             int id;
@@ -457,6 +473,44 @@ static void platforms() {
     DestroyWindow(target);
     pump(2000);
     verify(!metric(18) && !metric(19) && boxOf(pet).bottom == base, "target gone during flight");
+    HWND mobile = create(x + n, y, 4 * n, 3 * n);
+    action(LeapToEdge);
+    pump(215);
+    verify(metric(19) == 1, "moving goal takeoff");
+    auto oldTarget = boxOf(mobile);
+    auto atStart = boxOf(pet);
+    int correctionCount = metric(33);
+    SetWindowPos(mobile, nullptr, oldTarget.left + 54, oldTarget.top - 44, 5 * n, 3 * n,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    pump(100);
+    auto tracking = boxOf(pet);
+    verify(tracking.bottom < atStart.bottom && metric(19), "steering continues in flight");
+    pump(1310);
+    checkTop(mobile, "corrected landing on moving resized window");
+    verify(metric(33) > correctionCount, "retarget confirmed");
+    action(RunNow);
+    auto lead = boxOf(pet), surface = boxOf(mobile);
+    int dir = metric(35);
+    int prior = metric(34);
+    HWND blockAhead = create(dir > 0 ? lead.right + int(.42 * n) : lead.left - 2 * n - int(.42 * n),
+                             surface.top - 25, 2 * n, 2 * n);
+    pump(600);
+    verify(metric(18) && metric(34) > prior, "scout before partial obstruction");
+    pump(1420);
+    verify(metric(18) && metric(35) == -dir, "turn away from occupied edge");
+    DestroyWindow(blockAhead);
+    DestroyWindow(mobile);
+    pump(1700);
+    verify(!metric(18) && boxOf(pet).bottom == base, "after scouting release edge");
+    HWND escape = create(x - n, y, 4 * n, 3 * n);
+    action(LeapToEdge);
+    pump(240);
+    verify(metric(19) == 1, "start unreachable case");
+    SetWindowPos(escape, nullptr, x + 6 * n, y - 3 * n, 4 * n, 3 * n, SWP_NOZORDER | SWP_NOACTIVATE);
+    pump(1700);
+    verify(!metric(19) && !metric(18) && boxOf(pet).bottom == base,
+           "abandon unreachable target without snap");
+    DestroyWindow(escape);
     action(Ledges);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
 }
@@ -475,6 +529,17 @@ static void games() {
         int before = metric(0);
         pump(330);
         verify(metric(2) == expected && metric(0) > before, "new animation advances");
+    }
+    for (int id : {BowNow, PeerNow, NuzzleNow}) {
+        action(SitNow);
+        action(id);
+        int before = metric(0);
+        pump(370);
+        verify(metric(2) == (id == BowNow    ? Bow
+                             : id == PeerNow ? Peer
+                                             : Nuzzle) &&
+                   metric(0) > before + 1,
+               "new body gesture");
     }
     for (int id = ToyBall; id <= ToyLaser; ++id) {
         action(SitNow);
@@ -540,13 +605,150 @@ static void games() {
     verify(!gameLayer() && metric(20) == 0, "automatic game timeout");
 }
 
+static void social() {
+    action(SitNow);
+    action(TogetherNow);
+    verify(!metric(24), "no partner when solo");
+    action(Pets1);
+    verify(windows() == 2 && metric(14) == 3, "partner present");
+    action(SitNow);
+    action(TogetherNow);
+    verify(metric(24) != 0 && metric(25) == 1, "pair active");
+    action(TogetherNow);
+    verify(metric(25) == 1, "repeat ignored");
+    Sample a{}, b{};
+    verify(a.read(), "initial pair metrics");
+    int initial = metric(0);
+    unsigned seen = 0;
+    long closest = INT_MAX;
+    int samples = 0;
+    auto start = sec();
+    while (sec() - start < 22.) {
+        int phase = metric(24);
+        if (phase <= 0 || phase > 7)
+            break;
+        seen |= 1u << phase;
+        HWND other = nullptr;
+        while ((other = FindWindowExW(nullptr, other, petClass, nullptr)) != nullptr) {
+            DWORD pid{};
+            GetWindowThreadProcessId(other, &pid);
+            if (other != pet && pid == pi.dwProcessId && IsWindowVisible(other))
+                break;
+        }
+        if (other) {
+            auto l = boxOf(pet), r = boxOf(other);
+            closest = std::min(closest, std::abs(l.left - r.left));
+            ++samples;
+        }
+        Sleep(45);
+    }
+    verify(b.read(), "final pair metrics");
+    const double dt = b.time - a.time;
+    printf("duo duration=%.4f minGap=%ld samples=%d phases=%u draws=%d cpu=%.6f pws=%zu writes=%llu\n", dt,
+           closest, samples, seen, metric(0) - initial,
+           100 * (b.cpu - a.cpu) / GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) / dt,
+           b.mem.PrivateWorkingSetSize, b.io.WriteTransferCount - a.io.WriteTransferCount);
+    verify(!metric(24) && seen == 254 && metric(26) == 1 && metric(0) > initial + 45 && samples > 80 &&
+               closest >= .89 * (boxOf(pet).right - boxOf(pet).left),
+           "pair choreography and separation");
+    action(TogetherNow);
+    verify(metric(24) != 0, "deliberate replay");
+    action(Pause);
+    verify(!metric(24), "pause cancels pair");
+    action(Pause);
+    action(TogetherNow);
+    verify(metric(24) != 0, "active before removal");
+    action(Pets1);
+    verify(!metric(24) && windows() == 1, "partner removal safe");
+    action(Pets1);
+    action(TogetherNow);
+    verify(metric(24) != 0, "pair before pickup");
+    ask(pet, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(24, 27));
+    ask(pet, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(42, -100));
+    verify(metric(24) == 0 && metric(2) == Carry, "pickup interrupts immediately");
+    ask(pet, WM_LBUTTONUP, 0);
+    Sleep(910);
+    action(Nap);
+    action(TogetherNow);
+    verify(!metric(24) && metric(2) == Sleeping, "manual nap protected");
+    action(SitNow);
+    action(TogetherNow);
+    verify(metric(24) != 0, "pair before hide");
+    action(Visibility);
+    verify(!metric(24) && windows() == 0, "hide cancels and suspends both");
+    action(Visibility);
+    action(Motion);
+    action(TogetherNow);
+    verify(!metric(24), "reduced motion respected");
+    action(Motion);
+    action(Pin);
+    action(TogetherNow);
+    verify(!metric(24), "pin respected");
+    action(Pin);
+    action(Solo);
+}
+static void energy() {
+    auto sourceChange = [](DWORD value) {
+        verify(sendOwnedPower(host, pi.dwProcessId, GUID_ACDC_POWER_SOURCE, value),
+               "isolated power notification");
+        verify(metric(27) == (value != 0), "power mode applied");
+    };
+    sourceChange(0);
+    action(Fast);
+    for (int i = 0; i < 2; i++) {
+        if (i)
+            sourceChange(1);
+        action(WalkNow);
+        Sleep(300);
+        int firstDraw = metric(0), signals = metric(1);
+        auto t = sec();
+        for (int j = 0; j < 6; j++) {
+            Sleep(1000);
+            if (j == 1 || j == 3)
+                action(WalkNow);
+        }
+        double dt = sec() - t;
+        double updates = (metric(0) - firstDraw) / dt;
+        printf("cadence simulated_battery=%d updates=%d signals=%d elapsed=%.5f rate=%.4f\n", i,
+               metric(0) - firstDraw, metric(1) - signals, dt, updates);
+        verify(i ? (updates >= 9. && updates < 17.) : (updates > 30. && updates <= 61.),
+               "active adaptive timing");
+    }
+    action(Nap);
+    Sleep(150);
+    int marks = metric(0), signals = metric(1);
+    Sleep(4320);
+    printf("manual_nap_on_battery draws=%d signals=%d\n", metric(0) - marks, metric(1) - signals);
+    verify(metric(0) == marks && metric(1) == signals, "no animation wake during stationary nap");
+    sourceChange(0);
+    action(Normal);
+    Sleep(1820);
+    verify(metric(0) > marks, "breathing resumes on AC");
+    action(Pause);
+    Sleep(150);
+    signals = metric(1);
+    marks = metric(0);
+    Sleep(4350);
+    verify(metric(1) == signals && metric(0) == marks, "event-driven pause");
+    action(Pause);
+    action(WalkNow);
+    verify(sendOwnedPower(host, pi.dwProcessId, GUID_CONSOLE_DISPLAY_STATE, 0), "simulated display off");
+    Sleep(140);
+    marks = metric(0);
+    signals = metric(1);
+    Sleep(1500);
+    verify(!windows() && metric(1) == signals && metric(0) == marks, "screen off suspension");
+    verify(resumeTestWindow(host, pi.dwProcessId), "display return");
+    Sleep(480);
+    verify(windows() == 1 && metric(0) > marks, "resume after display signal");
+}
 static void ui();
 int wmain(int argc, wchar_t** argv) {
     bool simulate = argc == 3 && !wcscmp(argv[2], L"--simulate-display");
     if ((argc != 2 && !simulate) || GetFileAttributesW(L"portable.mode") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"TinyPaws.exe") == INVALID_FILE_ATTRIBUTES)
         return 2;
-    if (!wcscmp(argv[1], L"footprint") && (GetFileAttributesW(L"TinyPaws-03a1") != INVALID_FILE_ATTRIBUTES ||
+    if (!wcscmp(argv[1], L"footprint") && (GetFileAttributesW(L"TinyPaws-05a1") != INVALID_FILE_ATTRIBUTES ||
                                            GetLastError() != ERROR_FILE_NOT_FOUND))
         return 9;
     HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TinyPaws.DesktopPet.alpha1");
@@ -620,6 +822,12 @@ int wmain(int argc, wchar_t** argv) {
             failed = true;
         else if (!wcscmp(argv[1], L"soak") || !wcscmp(argv[1], L"matrix"))
             sample(!wcscmp(argv[1], L"soak"), simulate);
+        else if (!wcscmp(argv[1], L"duo120"))
+            sample(true, simulate, true);
+        else if (!wcscmp(argv[1], L"social"))
+            social();
+        else if (!wcscmp(argv[1], L"energy"))
+            energy();
         else if (!wcscmp(argv[1], L"group"))
             groupTrial();
         else if (!wcscmp(argv[1], L"footprint"))
@@ -667,6 +875,45 @@ static bool savePanel(HWND w, const wchar_t* name) {
         Gdiplus::Bitmap img(r.right, r.bottom, r.right * 4, PixelFormat32bppRGB, static_cast<BYTE*>(px));
         CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
         ok = img.Save(name, &png) == Gdiplus::Ok;
+        // A second size for listing review. Only the app-owned client is printed,
+        // at its real size, on a blank neutral field. Never read the host screen.
+        if (ok && r.right <= 1600 && r.bottom <= 1000) {
+            Gdiplus::Bitmap canvas(1600, 1000, PixelFormat32bppRGB);
+            {
+                Gdiplus::Graphics surface(&canvas);
+                const bool dark = metric(8) != 0;
+                ok = surface.Clear(dark ? Gdiplus::Color(22, 25, 33) : Gdiplus::Color(230, 233, 238)) ==
+                         Gdiplus::Ok &&
+                     surface.DrawImage(&img, (1600 - r.right) / 2, (1000 - r.bottom) / 2, 0, 0, int(r.right),
+                                       int(r.bottom), Gdiplus::UnitPixel) == Gdiplus::Ok;
+            }
+            if (ok)
+                ok = canvas.Save((std::wstring(L"listing-") + name).c_str(), &png) == Gdiplus::Ok;
+        }
+    }
+    if (ok) {
+        for (int id : {ClosePanel, SaveFocus, SavePets, SaveBehavior, Back}) {
+            auto actionButton = GetDlgItem(w, id);
+            if (!actionButton || !IsWindowVisible(actionButton))
+                continue;
+            RECT rect{};
+            GetWindowRect(actionButton, &rect);
+            MapWindowPoints(nullptr, w, (POINT*)&rect, 2);
+            // Count contrasting glyphs in the middle, excluding rounded corners and focus border.
+            int pixels = 0;
+            int dx = (rect.right - rect.left) / 5, dy = (rect.bottom - rect.top) / 5;
+            auto data = static_cast<const DWORD*>(px);
+            bool dark = metric(8) != 0;
+            for (int y = rect.top + dy; y < rect.bottom - dy; y++)
+                for (int x = rect.left + dx; x < rect.right - dx; x++) {
+                    if (y < 0 || y >= r.bottom || x < 0 || x >= r.right)
+                        continue;
+                    int green = (data[y * r.right + x] >> 8) & 255;
+                    pixels += dark ? green < 90 : green > 185;
+                }
+            printf("caption id=%d pixels=%d\n", id, pixels);
+            verify(pixels >= 8, "primary button text visible");
+        }
     }
     SelectObject(dc, old);
     DeleteObject(b);
@@ -734,6 +981,31 @@ static void ui() {
     GetWindowRect(pet, &r);
     verify(r.bottom == mi.rcWork.bottom || r.bottom == mi.rcWork.bottom - 2, "landed");
     verify(testHit(), "post drag hit");
+    // Space two owned input messages apart without clicking the physical desktop.
+    auto wait = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                       TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (wait) {
+        ask(pet, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(35, 36));
+        for (int i = 0; i < 2; i++) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -60000;
+            verify(SetWaitableTimer(wait, &due, 0, nullptr, nullptr, FALSE) &&
+                       WaitForSingleObject(wait, 100) == WAIT_OBJECT_0,
+                   "flick cadence");
+            ask(pet, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(58, i == 0 ? -164 : 36));
+        }
+        GetWindowRect(pet, &shifted);
+        ask(pet, WM_LBUTTONUP, 0, 0);
+        verify(metric(2) == Fall, "flick release in air");
+        Sleep(920);
+        GetWindowRect(pet, &r);
+        int delta = r.left - shifted.left;
+        printf("flick horizontal=%d width=%ld\n", delta, r.right - r.left);
+        verify(delta > 0 && delta <= 1.5 * (r.right - r.left) && std::abs(r.bottom - mi.rcWork.bottom) <= 2,
+               "flick glides then lands");
+        CloseHandle(wait);
+    } else
+        verify(false, "flick timer");
     ask(pet, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(35, 36));
     for (int j : {90, -145, 145, -145, 145})
         ask(pet, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(35 + j, 36));
@@ -788,6 +1060,23 @@ static void ui() {
                 std::wstring name = metric(7) ? L"ar-" : L"en-";
                 name += metric(8) ? L"dark" : L"light";
                 verify(savePanel(w, (name + L".png").c_str()), "capture settings");
+                click(Behavior);
+                verify(IsWindowVisible(GetDlgItem(w, ShakeOption)), "behavior page");
+                click(ShakeOption);
+                click(ExploreOption);
+                verify(savePanel(w, (name + L"-behavior.png").c_str()), "capture behavior");
+                click(CancelBehavior);
+                verify(!GetDlgItem(w, ShakeOption) && !metric(29) && metric(31) == 1,
+                       "behavior draft discarded");
+                click(FocusPage);
+                verify(IsWindowVisible(GetDlgItem(w, AppInput0)), "open focus rules");
+                verify(ask(GetDlgItem(w, AppInput0), WM_GETTEXTLENGTH, 0) == 0, "discard previous rules");
+                verify(ask(GetDlgItem(w, AppInput0), WM_SETTEXT, 0, LPARAM(L"Editor.exe")) == TRUE,
+                       "app name");
+                click(AvoidPointer);
+                verify(savePanel(w, (name + L"-focus.png").c_str()), "capture focus");
+                click(CancelFocus);
+                verify(!GetDlgItem(w, AppInput0), "cancel and free focus");
                 click(Gallery);
                 verify(metric(17) == 5 && metric(14) == 1 && windows() == 1, "gallery preview only");
                 int initialFrame = metric(16);
@@ -840,6 +1129,9 @@ static void ui() {
     a.read();
     for (int i = 0; i < 25; i++) {
         action(SettingsPage);
+        ask(GetDlgItem(owned(panelClass), FocusPage), BM_CLICK, 0);
+        ask(GetDlgItem(owned(panelClass), CancelFocus), BM_CLICK, 0);
+        ask(GetDlgItem(owned(panelClass), Behavior), BM_CLICK, 0);
         ask(owned(panelClass), WM_CLOSE, 0);
     }
     Sleep(250);

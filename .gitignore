@@ -24,3 +24,15 @@
 .env.*
 portable.mode
 TinyPaws-*/
+/build-mac/
+/alpha50/
+.DS_Store
+__MACOSX/
+*.msix
+*.msixupload
+*.pfx
+*.p12
+*.cer
+*.mobileprovision
+*.dSYM/
+*partner-identity*.json

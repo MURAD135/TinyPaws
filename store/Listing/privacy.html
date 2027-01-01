@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>TinyPaws · الخصوصية · Privacy</title>
+<style>
+:root { color-scheme:light dark; font: 17px/1.75 "Segoe UI",system-ui,sans-serif;
+  --bg:#f8f8fb; --ink:#1c2332; --sub:#4d5260; --brand:#953c08; --rule:#c65515; --wash:#ffe9ce; }
+@media (prefers-color-scheme:dark) {
+ :root { --bg:#1c1e24; --ink:#fbf9f6; --sub:#c8cbd5; --brand:#ffb56e; --rule:#ffb56e; --wash:#402f28; }
+}
+body { margin:0 auto; max-width:45rem; padding:clamp(1.25rem,5vw,3rem) 1.25rem;
+  color:var(--ink); background:var(--bg); overflow-wrap:anywhere; }
+header { border-block-start:.25rem solid var(--rule); padding-block-start:1.1rem; }
+h1,h2 { line-height:1.3; } h1 { font-size:clamp(1.45rem,4.5vw,2rem); margin:0 0 .5rem; }
+h2 { color:var(--brand); font-size:1.14rem; margin:1.55rem 0 .35rem; }
+p { margin:.3rem 0 .9rem; }
+a { display:inline-block; color:var(--brand); font-weight:600; text-underline-offset:.22rem; padding:.3rem; }
+a:hover { background:var(--wash); } a:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+article { scroll-margin-block-start:1.5rem; margin-bottom:3rem; }
+small, footer { color:var(--sub); }
+@media print { article+article { break-before:page; } a { display:none; } }
+</style>
+</head>
+<body>
+<main>
+<article id="ar" lang="ar" dir="rtl" aria-labelledby="title-ar" tabindex="-1">
+<header><h1 id="title-ar">الخصوصية في <bdi>TinyPaws</bdi></h1>
+<small>مسودة للمراجعة · <bdi>Windows</bdi> · <bdi dir="rtl">30 ديسمبر 2026</bdi></small> <a href="#en" lang="en">English</a></header>
+<p>إنشاء وتطوير مراد عدنان خيون</p>
+<h2>ما يبقى على جهازك</h2>
+<p>يعمل TinyPaws دون اتصال بالإنترنت أو حساب. لا يرسل بيانات إلى المطوّر ولا يحتوي على إعلانات أو أدوات تحليل استخدام أو تسجيل للشاشة أو ضغطات المفاتيح.</p>
+<p>يحتفظ التطبيق بخياراتك وأسماء الحيوانات وأسماء الملفات التنفيذية التي تدخلها في صفحة التركيز ضمن تفضيلات محلية. لا يُرسل ملف التفضيلات إلى أي خادم. قد تحتفظ النسخة الاحتياطية المحلية بالاختيار السابق. التفضيلات غير مشفّرة، فلا تُدخل معلومات سرية.</p>
+<h2>التفاعل مع سطح المكتب</h2>
+<p>يستخدم التطبيق موضع المؤشر للتفاعل والسحب والألعاب وخيار الابتعاد. يعتمد على إشارات Windows لعرض الشاشة والطاقة وقفل الجلسة، وعلى حدود النوافذ وحالتها لتجنّب ملء الشاشة ودعم الحواف عند تفعيلها. عند استخدام الاستثناءات، يستعلم عن مسار الملف التنفيذي للنافذة النشطة ويقارن الاسم محليًا ثم يتجاهل المسار. لا يقرأ محتوى المستندات أو ذاكرة التطبيقات. يمكن تعطيل الحواف والابتعاد وإزالة الاستثناءات من الإعدادات.</p>
+<h2>الإزالة</h2>
+<p>لإزالة تفضيلات النسخة المستقلة أغلق TinyPaws ثم أزل مجلد <bdi><bdi dir="ltr">TinyPaws-05a1</bdi></bdi> الخاص به وحده من بيانات التطبيقات المحلية، أو من مجلد النسخة المحمولة. إذا ثبّت البرنامج من المتجر فراجع خيارات إعادة ضبط التطبيق أو إزالته في إعدادات Windows. لا تخلط بين تفضيلات إصدارات منفصلة.</p>
+<p>تخضع خدمات <bdi>Microsoft Store</bdi> و<bdi>Windows</bdi> لإعداداتها وسياساتها المستقلة. قبل النشر يجب أن يراجع المطوّر وسيلة تواصل الدعم في صفحة التطبيق.</p>
+</article>
+<article id="en" lang="en" dir="ltr" aria-labelledby="title-en" tabindex="-1">
+<header><h1 id="title-en">TinyPaws privacy</h1>
+<small>Review draft · Windows · 30 December 2026</small> <a href="#ar" lang="ar">العربية</a></header>
+<p>Created &amp; Developed by Murad Adnan Khayoon</p>
+<h2>What stays on your device</h2>
+<p>TinyPaws works offline without an account. It sends no data to the developer. It contains no ads or usage analytics. It does not record your screen or keystrokes.</p>
+<p>Your choices, pet names and the executable file names you add in Focus are stored in local preferences. The recovery copy may retain the previous setting. These preferences are unencrypted. Please do not enter sensitive information.</p>
+<h2>Desktop interaction</h2>
+<p>TinyPaws uses pointer coordinates for gestures, games and optional avoidance. It receives Windows notifications about display, power and session changes. Window bounds and state are used to detect full-screen windows and, if enabled, to support pets on window edges. If you add exclusions, the app requests the foreground program's executable path, compares the file name locally and discards the path. It does not read documents or other applications' memory. You can disable these behaviors and clear the exclusion fields in Settings.</p>
+<h2>Removal</h2>
+<p>After quitting, remove only this build's <bdi dir="ltr">TinyPaws-05a1</bdi> preferences folder in your local application data or portable directory to clear all copies. For a Store installation, review Windows app reset or uninstall options. Keep other versions' settings separate.</p>
+<p>Microsoft Store and Windows services are governed by their own settings and policies. The developer must confirm a support contact on the listing before publication.</p>
+</article>
+</main>
+<footer dir="ltr">Copyright © 2026 Murad Adnan Khayoon.</footer>
+</body>
+</html>

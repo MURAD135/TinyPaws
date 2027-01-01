@@ -14,6 +14,7 @@ static void check(bool ok, const char* label) {
     if (!ok)
         ++errors;
 }
+#include "behavior50.hpp"
 static bool fixture(const std::wstring& path, const void* ptr, DWORD n) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE)
@@ -160,14 +161,15 @@ int main() {
     }
     Gates g;
     bool visibility = true;
-    for (int mask = 0; mask < 64; mask++) {
-        g = {bool(mask & 1), bool(mask & 2),  bool(mask & 4),
-             bool(mask & 8), bool(mask & 16), bool(mask & 32)};
-        visibility &= g.invisible() == bool(mask & 61) && g.frozen() == bool(mask);
+    for (int mask = 0; mask < 128; mask++) {
+        g = {bool(mask & 1),  bool(mask & 2),  bool(mask & 4), bool(mask & 8),
+             bool(mask & 16), bool(mask & 32), bool(mask & 64)};
+        visibility &= g.invisible() == bool(mask & 125) && g.frozen() == bool(mask);
     }
-    check(visibility, "all 64 gate combinations");
+    check(visibility, "all 128 gate combinations");
     bool bounds = true;
-    unsigned poses = 0;
+    uint64_t poses = 0;
+    static_assert(Count < 64);
     for (unsigned seed = 1; seed <= 20; seed++) {
         Cat p;
         p.seed = seed;
@@ -177,7 +179,7 @@ int main() {
             if (i % 3000 == 0)
                 p.fit(i % 6000 ? Area{-640, 0, 0, 370} : Area{0, 0, 320, 200}, i % 6000 ? 160 : 32);
             p.advance(.05);
-            poses |= 1u << p.pose;
+            poses |= 1ULL << p.pose;
             bounds &= p.x >= p.area.x && p.x + p.n <= p.area.right && p.y >= p.area.y && p.y <= p.floor() &&
                       p.sprite() >= first(p.pose) && p.sprite() < first(p.pose + 1) && p.energy >= 0 &&
                       p.energy <= 1;
@@ -393,6 +395,152 @@ int main() {
     tired.begin(Sit);
     tired.requestGait(Run);
     check(tired.pose == Sit, "reduce motion blocks manual run");
+    FocusRules rules;
+    check(!rules.enabled() && !rules.avoid && rules.invalidSlot() == -1, "rules off by default");
+    wcscpy_s(rules.apps[1], L"Editor.exe");
+    check(rules.enabled() && rules.invalidSlot() == -1 && rules.matches(L"C:\\Test\\EDITOR.EXE") &&
+              !rules.matches(L"C:\\Editor.exe\\Other.exe") && !rules.matches(L"MyEditor.exe"),
+          "foreground basename only");
+    for (auto entry : {L"editor.EXE", L"Editor", L" app.exe", L"a?.exe", L"c:\\App.exe", L"x/ab.exe",
+                       L"abc\u202e.exe", L"x\u200b.exe", L".exe", L"TinyPaws.exe"}) {
+        FocusRules copy = rules;
+        wcscpy_s(copy.apps[3], entry);
+        check(copy.invalidSlot() == 3, "reject unsafe rule or duplicate");
+    }
+    wcscpy_s(rules.apps[2], L"محرر.exe");
+    check(rules.invalidSlot() == -1 && rules.matches(L"D:\\محرر.exe"), "Arabic executable name");
+    rules.apps[0][63] = L'a';
+    check(rules.invalidSlot() == 0, "nonterminated name refused");
+    Settings bad{};
+    bad.generation = 1;
+    bad.focus.avoid = 2;
+    bad.check = bad.digest();
+    check(!bad.valid(), "invalid avoidance with valid checksum");
+    Flick flick;
+    flick.reset(0, 1);
+    flick.record(90, 1.02);
+    check(!flick.release(1.025, 64), "single reposition has no inertia");
+    flick.record(180, 1.04);
+    check(flick.release(1.05, 64) > 80 && !flick.release(1.12, 64), "flick and pause");
+    flick.record(-20, 1.055);
+    check(!flick.release(1.060, 64), "reversal cancels old velocity");
+    flick.record(-60, 1.075);
+    check(flick.release(1.08, 64) < -80, "left flick");
+    flick.record(200, 1.4);
+    check(!flick.release(1.406, 64), "stale sample reset");
+    bool accurate = true;
+    double worst = 0;
+    for (int width : {24, 64, 160, 240})
+        for (int sign : {-1, 1})
+            for (double height : {.2, 1., 3., 6.}) {
+                double reference = 0;
+                for (int fps : {12, 24, 30, 60}) {
+                    Cat cat;
+                    cat.fit({-4000, -1800, 4000, 1200}, width, true);
+                    cat.x = 0;
+                    cat.carry(false);
+                    cat.y = cat.floor() - height * width;
+                    cat.drop(true, sign * 8. * width);
+                    for (int k = 0; k < fps * 2 && cat.pose == Fall; k++)
+                        cat.advance(1. / fps);
+                    if (fps == 12)
+                        reference = cat.x;
+                    worst = std::max(worst, std::abs(cat.x - reference));
+                    accurate &= cat.pose == Land && cat.x * sign > 0 && std::abs(cat.x) <= width * 1.5 &&
+                                cat.y == cat.floor();
+                }
+            }
+    printf("drift sample spread px=%.10f\n", worst);
+    check(accurate && worst < 1, "bounded independent flick across 128 cases");
+    for (int flag = 0; flag < 5; flag++) {
+        Cat cat;
+        cat.fit({0, 0, 1280, 840}, 96, true);
+        cat.carry(flag == 0);
+        cat.pinned = flag == 1;
+        cat.reduced = flag == 2;
+        cat.y = cat.floor() - (flag == 3 ? 2 : 200);
+        cat.drop(flag != 4, 100);
+        check(cat.drift == 0, "precise drop or inhibited flick");
+    }
+    Cat nearby;
+    nearby.fit({-900, -200, 900, 500}, 64, true);
+    nearby.x = 834;
+    nearby.carry(false);
+    nearby.y = 200;
+    nearby.drop(true, 80);
+    nearby.advance(.3);
+    check(nearby.x == 836, "drift stops at screen edge");
+    nearby.x = 20;
+    nearby.begin(Walk);
+    check(!nearby.makeRoom(5, 460) && !nearby.makeRoom(88, 100), "ignore pointer behind or above");
+    check(nearby.makeRoom(99, 450) && nearby.pose == Pivot, "approaching cursor pivots");
+    nearby.advance(1);
+    check(nearby.facing == -1 && nearby.makeRoom(6, 480) && nearby.pose == Sit, "avoid repeated reversals");
+    nearby.nap();
+    check(!nearby.makeRoom(6, 470) && nearby.pose == Sleeping, "pointer does not wake sleeper");
+    bool rgbaExact = true;
+    for (unsigned f = 0; f < 256; f++)
+        for (DWORD pxA : {0u, 0x7f786014u, 0xffac2578u, 0x1a0b1808u})
+            for (DWORD pxB : {0u, 0x68120433u, 0xff877e18u}) {
+                DWORD out = Renderer::between(pxA, pxB, f);
+                for (unsigned shift : {0u, 8u, 16u, 24u}) {
+                    DWORD expected =
+                        (((pxA >> shift) & 255) * (256 - f) + ((pxB >> shift) & 255) * f + 128) >> 8;
+                    rgbaExact &= expected == ((out >> shift) & 255) && expected <= (out >> 24);
+                }
+            }
+    check(rgbaExact, "fractional translation preserves premultiplied alpha and exact channel weights");
+    DWORD sprite[]{0, 0xffffffffu, 0, 0};
+    Renderer::translate(sprite, 2, 128);
+    check(sprite[1] == 0x80808080u && sprite[2] == 0, "fractional coverage never wraps into another row");
+    commonMotionChecks();
+    Settings settings;
+    settings.generation = 3;
+    settings.explore = 1;
+    settings.check = settings.digest();
+    check(!settings.valid(), "exploration requires enabled surfaces");
+    settings.ledges = 1;
+    settings.check = settings.digest();
+    check(settings.valid(), "explore and surface combination");
+    settings.shake = 4;
+    settings.check = settings.digest();
+    check(!settings.valid(), "reject unknown sensitivity");
+    for (int fps : {12, 24, 30, 60}) {
+        Cat mover;
+        Area desk{-800, -200, 1280, 920};
+        mover.fit(desk, 96, true);
+        mover.x = 60;
+        Platform goal{};
+        goal.x = 320;
+        goal.bounds = {300, 620, 700, 820};
+        goal.left = 300;
+        goal.right = 700;
+        Flight arc;
+        arc.begin(mover, desk, goal);
+        bool corrected = false, smoothPath = true;
+        for (int i = 0; i < fps * 2; i++) {
+            double oldX = mover.x, oldY = mover.y;
+            if (i == fps / 3) {
+                auto changed = goal;
+                OffsetRect(&changed.bounds, 52, -46);
+                changed.left += 52;
+                changed.right += 52;
+                corrected = arc.track(mover, changed);
+                smoothPath &= oldX == mover.x && oldY == mover.y;
+            }
+            if (arc.step(mover, 1. / fps))
+                break;
+            smoothPath &= std::abs(mover.x - oldX) < 96. * 6 / fps && mover.y >= desk.y;
+        }
+        check(corrected && smoothPath && std::abs(mover.x - 372) < .001 && std::abs(mover.y - 478) < .001,
+              "steered jump reaches a moved target");
+        Platform changed = goal;
+        changed.thread++;
+        check(!arc.track(mover, changed), "changed target identity rejected");
+        changed = goal;
+        changed.bounds.top = goal.bounds.top - 300;
+        check(!arc.track(mover, changed), "unreachable target rejected");
+    }
     storage();
     printf("failures=%d\n", errors);
     return errors ? 1 : 0;

@@ -31,6 +31,152 @@ struct Panel {
     int pick{}, previewFrame{};
     bool gallery{}, invalidName{}, stopped{};
     HBRUSH field{};
+    bool focusPage{}, behaviorPage{};
+    void behaviorCommand(int id) {
+        if (id == Behavior && !gallery && !about && !focusPage && !behaviorPage) {
+            draft = *cfg;
+            behaviorPage = true;
+            layout();
+            SetFocus(GetDlgItem(hwnd, SocialOption));
+            return;
+        }
+        if (!behaviorPage)
+            return;
+        switch (id) {
+        case SocialOption:
+            draft.social ^= 1;
+            break;
+        case ExploreOption:
+            draft.explore ^= 1;
+            if (draft.explore)
+                draft.ledges = 1;
+            break;
+        case SurfaceOption:
+            draft.ledges ^= 1;
+            if (!draft.ledges)
+                draft.explore = 0;
+            break;
+        case MomentumOption:
+            draft.momentum ^= 1;
+            break;
+        case ShakeOption:
+            draft.shake = (draft.shake + 1) % 4;
+            break;
+        case CancelBehavior:
+        case SaveBehavior:
+            behaviorPage = false;
+            for (int k = SocialOption; k <= SaveBehavior; k++)
+                if (auto b = GetDlgItem(hwnd, k))
+                    DestroyWindow(b);
+            if (id == SaveBehavior) {
+                cfg->social = draft.social;
+                cfg->ledges = draft.ledges;
+                cfg->explore = draft.explore;
+                cfg->momentum = draft.momentum;
+                cfg->shake = draft.shake;
+                SendMessageW(controller, WM_COMMAND, SaveBehavior, 0);
+            } else
+                layout();
+            if (hwnd)
+                SetFocus(GetDlgItem(hwnd, Behavior));
+            return;
+        default:
+            return;
+        }
+        layout();
+        SetFocus(GetDlgItem(hwnd, id));
+    }
+    void paintBehavior(HDC dc, bool ar) {
+        auto t = [&](auto a, auto b) { return tr(ar, a, b); };
+        text(dc, bold, fg, t(L"Movement and play", L"الحركة واللعب"), 22, 118, 356, 29);
+        const auto hint =
+            cfg->reduce
+                ? t(L"Turn off Reduce motion for full animation.", L"ألغِ تقليل الحركة لتفعيل جميع الحركات.")
+            : cfg->pin      ? t(L"Unpin pets to let them move.", L"ألغِ التثبيت للسماح بالحركة.")
+            : draft.explore ? t(L"Pets can jump to nearby visible edges.",
+                                L"تستطيع الحيوانات القفز إلى الحواف الظاهرة القريبة.")
+            : draft.ledges
+                ? t(L"Drop a pet above a window to perch.", L"أفلت الحيوان فوق نافذة ليقف على حافتها.")
+                : t(L"Pets stay on the taskbar until edges are on.",
+                    L"تبقى الحيوانات على الشريط حتى تفعّل الحواف.");
+        text(dc, normal, muted, hint, 18, 387, 364, 40, true);
+    }
+    int badApp = -1;
+    static bool appField(int id) { return id >= AppInput0 && id < AppInput0 + FocusRules::slots; }
+    void releaseFocus() {
+        focusPage = false;
+        badApp = -1;
+        for (int id : {AppLabel0, AppInput0, AvoidPointer, CancelFocus, SaveFocus})
+            for (int i = 0; i < ((id == AppLabel0 || id == AppInput0) ? FocusRules::slots : 1); i++)
+                if (auto w = GetDlgItem(hwnd, id + i))
+                    DestroyWindow(w);
+    }
+    void focusCommand(int id) {
+        if (id == FocusPage && !focusPage && !about && !gallery && !behaviorPage) {
+            draft = *cfg;
+            focusPage = true;
+            layout();
+            SetFocus(GetDlgItem(hwnd, AppInput0));
+        } else if (focusPage && id == AvoidPointer) {
+            draft.focus.avoid ^= 1;
+            layout();
+        } else if (focusPage && (id == SaveFocus || id == CancelFocus)) {
+            if (id == SaveFocus) {
+                FocusRules next{};
+                next.avoid = draft.focus.avoid;
+                for (int i = 0; i < FocusRules::slots; i++) {
+                    auto entry = GetDlgItem(hwnd, AppInput0 + i);
+                    if (!entry)
+                        return;
+                    int n = GetWindowTextLengthW(entry);
+                    if (n >= FocusRules::capacity ||
+                        GetWindowTextW(entry, next.apps[i], FocusRules::capacity) != n) {
+                        badApp = i;
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        SetFocus(entry);
+                        return;
+                    }
+                }
+                badApp = next.invalidSlot();
+                if (badApp >= 0) {
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    SetFocus(GetDlgItem(hwnd, AppInput0 + badApp));
+                    return;
+                }
+                cfg->focus = next;
+            }
+            releaseFocus();
+            if (id == SaveFocus)
+                SendMessageW(controller, WM_COMMAND, SaveFocus, 0);
+            else
+                layout();
+            if (hwnd)
+                SetFocus(GetDlgItem(hwnd, FocusPage));
+        }
+    }
+    void paintFocus(HDC dc, bool ar) {
+        auto t = [&](auto a, auto b) { return tr(ar, a, b); };
+        text(dc, bold, fg,
+             t(L"Hide pets while these apps are in front", L"إخفاء الحيوانات عند استخدام هذه التطبيقات"), 20,
+             118, 360, 28, true);
+        text(dc, normal, muted,
+             t(L"Enter a file name like Editor.exe. Clear to remove.",
+               L"اكتب اسمًا مثل Editor.exe وامسحه لإلغاء الاستثناء."),
+             18, 146, 364, 25, true);
+        for (int i = 0; i < FocusRules::slots; i++) {
+            int top = 180 + i * 44;
+            RECT frame{px(mirror(124, 256)), px(top), px(mirror(124, 256) + 256), px(top + 36)};
+            box(dc, frame, (badApp == i || GetFocus() == GetDlgItem(hwnd, AppInput0 + i)) ? accent : tile);
+            InflateRect(&frame, -px(2), -px(2));
+            box(dc, frame, tile);
+        }
+        text(dc, normal, badApp >= 0 ? accent : muted,
+             badApp >= 0 ? t(L"Enter a unique .exe name, up to 63 characters.",
+                             L"اكتب اسم exe بلا مسار أو تكرار، حتى 63 حرفًا.")
+                         : t(L"Only file names are saved, on this device.",
+                             L"تُحفظ أسماء الملفات فقط على هذا الجهاز."),
+             18, 399, 364, 34, true);
+    }
     static const wchar_t* species(int i, bool ar) {
         constexpr const wchar_t* en[] = {L"Orange cat", L"Black cat", L"Corgi", L"Penguin", L"White rabbit"};
         constexpr const wchar_t* arabic[] = {L"القط البرتقالي", L"القط الأسود", L"كورغي", L"البطريق",
@@ -83,7 +229,8 @@ struct Panel {
         int count = 0;
         for (int i = 0; i < SpeciesCount; i++)
             count += (draft.animals >> i) & 1;
-        auto caption = std::wstring(t(L"On desktop   ", L"على المكتب   ")) + std::to_wstring(count) + t(L" / 5",L" من 5");
+        auto caption = std::wstring(t(L"On desktop   ", L"على المكتب   ")) + std::to_wstring(count) +
+                       t(L" / 5", L" من 5");
         text(dc, bold, fg, t(L"My pets", L"حيواناتي"), 22, 119, 154, 30);
         text(dc, normal, muted, caption.c_str(), 207, 119, 171, 30, true);
         text(dc, bold, fg, species(pick, ar), 22, 235, 167, 38);
@@ -124,7 +271,7 @@ struct Panel {
         return false;
     }
     void galleryCommand(int id) {
-        if (id == Gallery && !gallery && !about) {
+        if (id == Gallery && !gallery && !about && !focusPage && !behaviorPage) {
             gallery = true;
             draft = *cfg;
             pick = 0;
@@ -198,6 +345,10 @@ struct Panel {
         normal = font(14, 400);
         bold = font(15, 600);
     }
+#ifdef TINYPAWS_UI_AUDIT
+    int overflowLine = -1;
+    int needed{}, available{};
+#endif
     void text(HDC dc, HFONT f, COLORREF color, const wchar_t* str, int x, int y, int w, int h,
               bool center = false, bool latin = false) {
         int l = mirror(x, w);
@@ -205,6 +356,16 @@ struct Panel {
         SetTextColor(dc, color);
         SetBkMode(dc, TRANSPARENT);
         auto old = SelectObject(dc, f);
+#ifdef TINYPAWS_UI_AUDIT
+        RECT measure{};
+        DrawTextW(dc, str, -1, &measure,
+                  DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT | (cfg->arabic && !latin ? DT_RTLREADING : 0));
+        if (measure.right > r.right - r.left || measure.bottom > r.bottom - r.top) {
+            overflowLine = y;
+            needed = measure.right;
+            available = r.right - r.left;
+        }
+#endif
         DrawTextW(dc, str, -1, &r,
                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | (cfg->arabic && !latin ? DT_RTLREADING : 0) |
                       (center        ? DT_CENTER
@@ -237,13 +398,21 @@ struct Panel {
         else if (img.dc)
             AlphaBlend(dc, px(mirror(292, 78)), px(23), px(78), px(78), img.dc, 0, 0, img.width, img.width,
                        {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
+        if (behaviorPage) {
+            paintBehavior(dc, ar);
+            return;
+        }
+        if (focusPage) {
+            paintFocus(dc, ar);
+            return;
+        }
         if (gallery) {
             paintGallery(dc, ar);
             return;
         }
         if (about) {
             text(dc, title, fg, t(L"About TinyPaws", L"حول TinyPaws"), 24, 132, 352, 42, true);
-            text(dc, bold, accent, L"v0.3.0-alpha.1   /   Windows x64", 24, 176, 352, 30, true, true);
+            text(dc, bold, accent, L"v0.5.0-alpha.1   /   Windows x64", 24, 176, 352, 30, true, true);
             text(dc, bold, fg, t(L"Created & Developed by", L"إنشاء وتطوير"), 24, 226, 352, 25, true);
             text(dc, title, fg, t(L"Murad Adnan Khayoon", L"مراد عدنان خيون"), 24, 255, 352, 40, true);
             text(dc, normal, muted,
@@ -271,7 +440,8 @@ struct Panel {
         RECT r = b.rcItem;
         HDC dc = b.hDC;
         FillRect(dc, &r, bg);
-        bool main = b.CtlID == ClosePanel || b.CtlID == Back || b.CtlID == SavePets;
+        bool main = b.CtlID == ClosePanel || b.CtlID == Back || b.CtlID == SavePets || b.CtlID == SaveFocus ||
+                    b.CtlID == SaveBehavior;
         bool hot = GetPropW(b.hwndItem, L"Hover") != nullptr;
         if (b.CtlID >= Pick0 && b.CtlID <= Pick4) {
             int i = int(b.CtlID) - Pick0;
@@ -292,6 +462,46 @@ struct Panel {
         box(dc, r, b.itemState & ODS_SELECTED ? muted : hot ? hover : main ? accent : tile);
         wchar_t name[100]{};
         GetWindowTextW(b.hwndItem, name, 100);
+        if (b.CtlID >= SocialOption && b.CtlID <= SurfaceOption) {
+            if (auto sep = wcsstr(name, L"  ·  ")) {
+                *sep = 0;
+                const auto label = sep + 5;
+                const bool on = (b.CtlID == SocialOption     ? draft.social
+                                 : b.CtlID == ExploreOption  ? draft.explore
+                                 : b.CtlID == SurfaceOption  ? draft.ledges
+                                 : b.CtlID == MomentumOption ? draft.momentum
+                                                             : draft.shake) != 0;
+                auto written = [&](const wchar_t* str, RECT inside, COLORREF color, UINT flags) {
+                    auto prev = SelectObject(dc, bold);
+                    SetTextColor(dc, color);
+                    SetBkMode(dc, TRANSPARENT);
+                    DrawTextW(dc, str, -1, &inside,
+                              flags | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER |
+                                  (cfg->arabic ? DT_RTLREADING : 0));
+#ifdef TINYPAWS_UI_AUDIT
+                    SIZE size{};
+                    GetTextExtentPoint32W(dc, str, int(wcslen(str)), &size);
+                    if (size.cx > inside.right - inside.left) {
+                        overflowLine = int(b.CtlID);
+                        needed = size.cx;
+                        available = inside.right - inside.left;
+                    }
+#endif
+                    SelectObject(dc, prev);
+                };
+                RECT titleRect{px(cfg->arabic ? 117 : 16), 0, px(cfg->arabic ? 344 : 243), r.bottom};
+                written(name, titleRect, b.itemState & ODS_SELECTED ? base : fg,
+                        cfg->arabic ? DT_RIGHT : DT_LEFT);
+                RECT badge{px(cfg->arabic ? 8 : 253), px(5), px(cfg->arabic ? 107 : 352), r.bottom - px(5)};
+                box(dc, badge, on ? banner : base);
+                written(label, badge, on ? accent : muted, DT_CENTER);
+                if (b.itemState & ODS_FOCUS) {
+                    InflateRect(&r, -px(3), -px(3));
+                    DrawFocusRect(dc, &r);
+                }
+                return;
+            }
+        }
         COLORREF color = b.itemState & ODS_SELECTED ? base : !hot && main ? base : fg;
         SetTextColor(dc, color);
         SetBkMode(dc, TRANSPARENT);
@@ -341,9 +551,11 @@ struct Panel {
         SetWindowPos(hwnd, nullptr, std::max(int(a.left), std::min(x, int(a.right) - w)),
                      std::max(int(a.top), std::min(y, int(a.bottom) - h)), w, h,
                      SWP_NOACTIVATE | SWP_NOZORDER);
-        SetWindowTextW(hwnd, gallery ? t(L"TinyPaws · My pets", L"TinyPaws · حيواناتي")
-                             : about ? t(L"About TinyPaws", L"حول TinyPaws")
-                                     : t(L"TinyPaws settings", L"إعدادات TinyPaws"));
+        SetWindowTextW(hwnd, behaviorPage ? t(L"TinyPaws · Behavior", L"TinyPaws · السلوك")
+                             : focusPage  ? t(L"TinyPaws · Focus", L"TinyPaws · التركيز")
+                             : gallery    ? t(L"TinyPaws · My pets", L"TinyPaws · حيواناتي")
+                             : about      ? t(L"About TinyPaws", L"حول TinyPaws")
+                                          : t(L"TinyPaws settings", L"إعدادات TinyPaws"));
         auto add = [&](int id, std::wstring label, int u, int v, int width, bool show = true) {
             HWND b = GetDlgItem(hwnd, id);
             if (!b) {
@@ -353,8 +565,13 @@ struct Panel {
             }
             SetWindowTextW(b, label.c_str());
             SendMessageW(b, WM_SETFONT, WPARAM(bold), FALSE);
-            bool visible = gallery ? id >= Pick0 : (show != about);
-            int height = id >= Pick0 && id <= Pick4 ? 68 : id == Gallery ? 32 : 38;
+            bool visible = behaviorPage ? id >= SocialOption
+                           : focusPage  ? (id >= AvoidPointer && id <= CancelFocus)
+                           : gallery    ? (id >= Pick0 && id <= CancelPets)
+                                        : (show != about);
+            int height = id >= Pick0 && id <= Pick4                             ? 68
+                         : (id == Gallery || id == FocusPage || id == Behavior) ? 32
+                                                                                : 38;
             SetWindowPos(b, nullptr, px(mirror(u, width)), px(v), px(width), px(height),
                          SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         };
@@ -368,7 +585,9 @@ struct Panel {
                               : t(L"Dark", L"داكن"),
             168, 226, 100);
         add(Language, ar ? L"English" : L"العربية", 276, 226, 104);
-        add(Gallery, t(L"My pets  ·  Names and activity", L"حيواناتي  ·  الأسماء والنشاط"), 20, 268, 360);
+        add(Gallery, t(L"My pets", L"حيواناتي"), 20, 268, 116);
+        add(Behavior, t(L"Behavior", L"السلوك"), 142, 268, 116);
+        add(FocusPage, t(L"Focus", L"التركيز"), 264, 268, 116);
         auto state = [&](int v) { return v ? t(L"On", L"نعم") : t(L"Off", L"لا"); };
         add(Motion, std::wstring(t(L"Reduce motion · ", L"تقليل الحركة · ")) + state(cfg->reduce), 20, 306,
             176);
@@ -423,12 +642,64 @@ struct Panel {
                 if (auto control = GetDlgItem(hwnd, i))
                     ShowWindow(control, SW_HIDE);
         }
-        int target = gallery                   ? (prev >= Pick0 && prev <= CancelPets ? prev : Pick0 + pick)
-                     : prev >= Pick0 && !about ? Gallery
-                     : about                   ? Back
-                     : prev == Back            ? AboutPage
-                     : prev > 0 && GetDlgItem(hwnd, prev) ? prev
-                                                          : SizeCycle;
+        if (focusPage) {
+            for (int i = 0; i < FocusRules::slots; i++) {
+                auto input = GetDlgItem(hwnd, AppInput0 + i);
+                auto label = GetDlgItem(hwnd, AppLabel0 + i);
+                if (!input) {
+                    label = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0,
+                                            1, 1, hwnd, HMENU(INT_PTR(AppLabel0 + i)),
+                                            GetModuleHandleW(nullptr), nullptr);
+                    input = CreateWindowExW(
+                        0, L"EDIT", draft.focus.apps[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                        0, 0, 1, 1, hwnd, HMENU(INT_PTR(AppInput0 + i)), GetModuleHandleW(nullptr), nullptr);
+                    // Allow at least one excess character so a long paste cannot silently match a prefix.
+                    SendMessageW(input, EM_SETLIMITTEXT, FocusRules::capacity, 0);
+                }
+                auto caption = std::wstring(t(L"App ", L"التطبيق ")) + std::to_wstring(i + 1);
+                SetWindowLongW(label, GWL_STYLE,
+                               WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE | (ar ? SS_RIGHT : SS_LEFT));
+                SetWindowTextW(label, caption.c_str());
+                for (HWND control : {label, input})
+                    SendMessageW(control, WM_SETFONT, WPARAM(bold), TRUE);
+                SetWindowPos(label, nullptr, px(mirror(22, 92)), px(180 + i * 44), px(92), px(36),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(input, nullptr, px(mirror(135, 234)), px(187 + i * 44), px(234), px(22),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            add(AvoidPointer,
+                std::wstring(t(L"Keep away from pointer · ", L"الابتعاد عن المؤشر · ")) +
+                    state(draft.focus.avoid),
+                20, 357, 360);
+            add(CancelFocus, t(L"Cancel", L"إلغاء"), 20, 444, 176);
+            add(SaveFocus, t(L"Save changes", L"حفظ التغييرات"), 204, 444, 176);
+        }
+        if (behaviorPage) {
+            const auto row = [&](int id, const wchar_t* label, const wchar_t* value, int position) {
+                add(id, std::wstring(label) + L"  ·  " + value, 20, 151 + position * 47, 360);
+            };
+            const wchar_t* shakeLevel[] = {t(L"Off", L"متوقّف"), t(L"Normal", L"عادية"),
+                                           t(L"Sensitive", L"مرتفعة"), t(L"Firm", L"منخفضة")};
+            row(SocialOption, t(L"Automatic play together", L"اللعب التلقائي مع رفيق"), state(draft.social),
+                0);
+            row(SurfaceOption, t(L"Use window edges", L"استخدام حواف النوافذ"), state(draft.ledges), 1);
+            row(ExploreOption, t(L"Explore windows", L"استكشاف النوافذ تلقائيًا"), state(draft.explore), 2);
+            row(MomentumOption, t(L"Glide on release", L"الاندفاع عند الإفلات"), state(draft.momentum), 3);
+            row(ShakeOption, t(L"Shake sensitivity", L"حساسية الرجّ"), shakeLevel[draft.shake], 4);
+            add(CancelBehavior, t(L"Cancel", L"إلغاء"), 20, 444, 176);
+            add(SaveBehavior, t(L"Save changes", L"حفظ التغييرات"), 204, 444, 176);
+        }
+        int target =
+            behaviorPage ? (prev >= SocialOption && prev <= SaveBehavior ? prev : SocialOption)
+            : prev == Behavior && !about && !gallery && !focusPage ? Behavior
+            : focusPage ? (appField(prev) || (prev >= AvoidPointer && prev <= CancelFocus) ? prev : AppInput0)
+            : prev == FocusPage && !gallery && !about ? FocusPage
+            : gallery                            ? (prev >= Pick0 && prev <= CancelPets ? prev : Pick0 + pick)
+            : prev >= Pick0 && !about            ? Gallery
+            : about                              ? Back
+            : prev == Back                       ? AboutPage
+            : prev > 0 && GetDlgItem(hwnd, prev) ? prev
+                                                 : SizeCycle;
         SetFocus(GetDlgItem(hwnd, target));
         RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
@@ -454,12 +725,15 @@ struct Panel {
             return 0;
         case WM_DRAWITEM:
             p->button(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));
+            // Complete the last button before returning a cross-process print DC.
+            if (wp == ClosePanel || wp == SaveBehavior || wp == SaveFocus || wp == SavePets || wp == Back)
+                GdiFlush();
             return TRUE;
         case WM_ERASEBKGND:
             return TRUE;
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORSTATIC: {
-            bool input = GetDlgCtrlID(HWND(lp)) == Nickname;
+            bool input = GetDlgCtrlID(HWND(lp)) == Nickname || appField(GetDlgCtrlID(HWND(lp)));
             SetTextColor(HDC(wp), p->fg);
             SetBkColor(HDC(wp), input ? p->tile : p->base);
             return LRESULT(input ? p->field : p->bg);
@@ -479,9 +753,25 @@ struct Panel {
             return 0;
         case WM_COMMAND: {
             int id = LOWORD(wp);
-            if (id == Nickname) {
+            if (appField(id) || id == Nickname) {
+                if (appField(id) && HIWORD(wp) == EN_CHANGE && p->badApp >= 0) {
+                    p->badApp = -1;
+                    InvalidateRect(w, nullptr, FALSE);
+                }
                 if (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)
                     InvalidateRect(w, nullptr, FALSE);
+                return 0;
+            }
+            if (id == IDCANCEL && p->behaviorPage)
+                id = CancelBehavior;
+            if (id >= Behavior && id <= SaveBehavior) {
+                p->behaviorCommand(id);
+                return 0;
+            }
+            if (id == IDCANCEL && p->focusPage)
+                id = CancelFocus;
+            if (id >= FocusPage && id <= CancelFocus) {
+                p->focusCommand(id);
                 return 0;
             }
             if (id == IDCANCEL && p->gallery)
@@ -496,7 +786,9 @@ struct Panel {
             }
             if (id == IDOK) {
                 HWND b = GetFocus();
-                if (p->gallery && b == GetDlgItem(w, Nickname))
+                if (p->focusPage && appField(GetDlgCtrlID(b)))
+                    p->focusCommand(SaveFocus);
+                else if (p->gallery && b == GetDlgItem(w, Nickname))
                     p->galleryCommand(SavePets);
                 else if (IsChild(w, b))
                     SendMessageW(b, BM_CLICK, 0, 0);
@@ -519,6 +811,8 @@ struct Panel {
             return 0;
         }
         case WM_DESTROY:
+            p->behaviorPage = false;
+            p->releaseFocus();
             p->releaseGallery();
             p->release();
             p->hwnd = nullptr;
@@ -527,7 +821,7 @@ struct Panel {
         return DefWindowProcW(w, msg, wp, lp);
     }
     void open(bool info) {
-        if (gallery && hwnd) {
+        if ((gallery || focusPage || behaviorPage) && hwnd) {
             ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
             return;

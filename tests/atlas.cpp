@@ -1,5 +1,6 @@
 // Offline verification and motion review. Never reads the desktop.
 #include "model.hpp"
+#include "together.hpp"
 #include "platforms.hpp"
 #include "play.hpp"
 #include "render.hpp"
@@ -110,6 +111,7 @@ void verifyResource(LPCWSTR path) {
 }
 void inspect() {
     Tabby tabby;
+    tabby.companions = rasterCompanions;
     int w = 8 * 166, h = 2 * 168;
     Buffer page(w * h, 0xfffdf4e9);
     std::fill(page.begin() + w * h / 2, page.end(), 0xff172731);
@@ -118,6 +120,7 @@ void inspect() {
         Surface a, b;
         CHECK(tabby.load(size) && a.create(size) && b.create(size));
         for (int i = 0; i < first(Count); i++) {
+            CHECK(tabby.prepare(i));
             tabby.draw(a, i, false);
             tabby.draw(b, i, true);
             int solid = 0, partial = 0, zero = 0;
@@ -154,7 +157,7 @@ void inspect() {
     place(page, w, h, a, x, 4);
     tabby.draw(a, first(Happy) + 3, true);
     place(page, w, h, a, x, 172);
-    Review preview(L"../evidence/a30/sizes.png", w, h, false);
+    Review preview(L"../evidence/a50/sizes.png", w, h, false);
     preview.append(page);
     preview.finish();
 }
@@ -170,7 +173,8 @@ void family() {
         CHECK(cell.create(n) && atlas.load(n));
         int clipped = 0;
         double cold[rows]{}, warm[rows]{};
-        if (id != Ginger) CHECK(!atlas.retained);
+        if (id != Ginger)
+            CHECK(!atlas.retained);
         for (int i = 0; i < first(Count); i++) {
             auto t0 = std::chrono::steady_clock::now();
             CHECK(atlas.prepare(i));
@@ -183,7 +187,8 @@ void family() {
                 warm[i / columns] = std::chrono::duration<double, std::milli>(t2 - t1).count();
                 if (id != Ginger) {
                     int count = 0;
-                    for(const auto& band : atlas.bands) count += band.pixels != nullptr;
+                    for (const auto& band : atlas.bands)
+                        count += band.pixels != nullptr;
                     CHECK(count == i / columns + 1);
                 }
             }
@@ -195,8 +200,11 @@ void family() {
                 unsigned alpha = pixel >> 24;
                 if (alpha > 240)
                     ++solid;
-                if (alpha > 48 && (j % n == 0 || j % n == n - 1 || j / n == 0 || j / n == n - 1))
+                if (alpha > 48 && (j % n == 0 || j % n == n - 1 || j / n == 0 || j / n == n - 1)) {
+                    if (!edge)
+                        printf("boundary id=%d cell=%d x=%d y=%d alpha=%u\n", id, i, j % n, j / n, alpha);
                     edge = true;
+                }
                 CHECK((pixel & 255) <= alpha && ((pixel >> 8) & 255) <= alpha &&
                       ((pixel >> 16) & 255) <= alpha);
             }
@@ -210,116 +218,220 @@ void family() {
         CHECK(clipped == 0);
         std::sort(cold, cold + rows);
         std::sort(warm, warm + rows);
-        printf("strip sample n=%d cold_ms median=%.4f p95=%.4f max=%.4f warm_max=%.4f\n",rows,
-               cold[(rows-1)/2],cold[(rows*95+99)/100-1],cold[rows-1],warm[rows-1]);
+        printf("strip sample n=%d cold_ms median=%.4f p95=%.4f max=%.4f warm_max=%.4f\n", rows,
+               cold[(rows - 1) / 2], cold[(rows * 95 + 99) / 100 - 1], cold[rows - 1], warm[rows - 1]);
         int row = 0;
         for (auto p : {Walk, Sit, Run, Sleeping, Dizzy}) {
             atlas.draw(cell, first(p) + frames[p] / 3, false);
             place(sheet, w, h, cell, id * 132 + 10, row++ * 124 + 6);
         }
     }
-    Review r(L"../alpha30/family.png", w, h, false);
+    Review r(L"../alpha50/family.png", w, h, false);
     r.append(sheet);
     r.finish();
 }
-void playReview(){
-    constexpr int width=570,height=310,n=96,m=40;
-    Surface pet, icon,strip;
+void playReview() {
+    constexpr int width = 570, height = 310, n = 96, m = 40;
+    Surface pet, icon, strip;
     Tabby cat;
-    CHECK(pet.create(n) && icon.create(m) && strip.create(m,12) && cat.load(n));
-    auto readIcon=[&](int k) {
-        int pixels=0;
-        for(int r=0;r<m;r++) for(int j=0;j<m;j++){
-            auto v=strip.pixels[r*m*12+k*m+j];
-            icon.pixels[r*m+j]=v;
-            if((v>>24)>32) pixels++;
-            if(!r || !j || r==m-1 || j==m-1) CHECK((v>>24)<32);
-        }
-        CHECK(pixels>100);
+    cat.companions = rasterCompanions;
+    CHECK(pet.create(n) && icon.create(m) && strip.create(m, 12) && cat.load(n));
+    auto readIcon = [&](int k) {
+        int pixels = 0;
+        for (int r = 0; r < m; r++)
+            for (int j = 0; j < m; j++) {
+                auto v = strip.pixels[r * m * 12 + k * m + j];
+                icon.pixels[r * m + j] = v;
+                if ((v >> 24) > 32)
+                    pixels++;
+                if (!r || !j || r == m - 1 || j == m - 1)
+                    CHECK((v >> 24) < 32);
+            }
+        CHECK(pixels > 100);
     };
-    Buffer cards(660*286,0xfffdf0dc);
-    for(int k=0;k<5;k++){
-        CHECK(rasterToy(ToyBall+k,m,strip.pixels));
-        for(int i=0;i<12;i++) readIcon(i);
-        readIcon(k==2?3:0);
-        place(cards,660,286,icon,k*132+47,37);
-        cat.draw(pet,first(Reach)+3,false);
-        place(cards,660,286,pet,k*132+17,72);
+    Buffer cards(660 * 286, 0xfffdf0dc);
+    for (int k = 0; k < 5; k++) {
+        CHECK(rasterToy(ToyBall + k, m, strip.pixels));
+        for (int i = 0; i < 12; i++)
+            readIcon(i);
+        readIcon(k == 2 ? 3 : 0);
+        place(cards, 660, 286, icon, k * 132 + 47, 37);
+        CHECK(cat.prepare(first(Reach) + 3));
+        cat.draw(pet, first(Reach) + 3, false);
+        place(cards, 660, 286, pet, k * 132 + 17, 72);
     }
-    std::fill(cards.begin()+660*178,cards.end(),0xff263242);
-    int i=0;
-    for(auto p:{Wiggle,Jump,Reach,ShakeOff,Land}){
-        cat.draw(pet,first(p)+frames[p]/2,false);
-        place(cards,660,286,pet,i++*132+17,181);
+    std::fill(cards.begin() + 660 * 178, cards.end(), 0xff263242);
+    int i = 0;
+    for (auto p : {Wiggle, Jump, Reach, ShakeOff, Land}) {
+        CHECK(cat.prepare(first(p) + frames[p] / 2));
+        cat.draw(pet, first(p) + frames[p] / 2, false);
+        place(cards, 660, 286, pet, i++ * 132 + 17, 181);
     }
-    Review still(L"../alpha30/toys.png",660,286,false);
-    still.append(cards);still.finish();
-    Review gif(L"../alpha30/play.gif",width,height,true);
-    Buffer frame(width*height);
-    auto rect=[&](int x,int y,int w,int h,unsigned c){
-        for(int line=y;line<y+h;++line) std::fill_n(&frame[line*width+x],w,c);
+    Review still(L"../alpha50/toys.png", 660, 286, false);
+    still.append(cards);
+    still.finish();
+    Review gif(L"../alpha50/play.gif", width, height, true);
+    Buffer frame(width * height);
+    auto rect = [&](int x, int y, int w, int h, unsigned c) {
+        for (int line = y; line < y + h; ++line)
+            std::fill_n(&frame[line * width + x], w, c);
     };
-    auto ledge=[&](int l,int y,int w,int h){
-        rect(l+3,y,w-6,h,0xffd3dfeb);
-        rect(l,y+3,w,h-6,0xffd3dfeb);
-        rect(l+1,y+4,w-2,h-8,0xff465268);
-        rect(l+1,y+3,w-2,20,0xff66768b);
-        for(int j=0;j<3;j++) rect(l+w-16-j*14,y+10,6,5,j?0xffd5dde6:0xffffae80);
-        rect(l+14,y+34,w/2,5,0xff687890);
-        rect(l+14,y+46,w*2/3,4,0xff5b697f);
+    auto ledge = [&](int l, int y, int w, int h) {
+        rect(l + 3, y, w - 6, h, 0xffd3dfeb);
+        rect(l, y + 3, w, h - 6, 0xffd3dfeb);
+        rect(l + 1, y + 4, w - 2, h - 8, 0xff465268);
+        rect(l + 1, y + 3, w - 2, 20, 0xff66768b);
+        for (int j = 0; j < 3; j++)
+            rect(l + w - 16 - j * 14, y + 10, 6, 5, j ? 0xffd5dde6 : 0xffffae80);
+        rect(l + 14, y + 34, w / 2, 5, 0xff687890);
+        rect(l + 14, y + 46, w * 2 / 3, 4, 0xff5b697f);
     };
-    Area desk{0,0,width,height-16};
-    auto bg=[&](){
-        std::fill(frame.begin(),frame.end(),0xff233042);
-        rect(0,height-16,width,16,0xff40526b);
+    Area desk{0, 0, width, height - 16};
+    auto bg = [&]() {
+        std::fill(frame.begin(), frame.end(), 0xff233042);
+        rect(0, height - 16, width, 16, 0xff40526b);
     };
     Cat c;
-    c.fit(desk,n,true);
-    c.x=58;c.begin(Walk);
+    c.fit(desk, n, true);
+    c.x = 58;
+    c.begin(Walk);
     Flight arc;
     Platform dest{};
-    for(int j=0;j<140;j++) {
+    for (int j = 0; j < 140; j++) {
         bg();
-        ledge(22,224,212,64);
-        ledge(306,148,228,140);
-        if(j==0){c.area={22,0,234,224};c.begin(Walk);}
-        if(j==26)c.begin(Wiggle);
-        if(j==37){dest.x=324;dest.bounds.top=148;arc.begin(c,desk,dest);}
-        if(j==77)c.begin(Reach);
-        if(j==100)c.begin(ShakeOff);
-        if(j==118){c.area=desk;c.begin(Fall);}
-        if(j>=37 && c.area.bottom==desk.bottom && j<77){
-            if(arc.step(c,.05)) {c.area={306,0,534,148};c.begin(Land);}
-        }else c.advance(.05);
-        cat.draw(pet,c.sprite(),c.direction()<0);
-        place(frame,width,height,pet,int(c.x+.5),int(c.y+.5));
+        ledge(22, 224, 212, 64);
+        ledge(306, 148, 228, 140);
+        if (j == 0) {
+            c.area = {22, 0, 234, 224};
+            c.begin(Walk);
+        }
+        if (j == 26)
+            c.begin(Wiggle);
+        if (j == 37) {
+            dest.x = 324;
+            dest.bounds.top = 148;
+            arc.begin(c, desk, dest);
+        }
+        if (j == 77)
+            c.begin(Reach);
+        if (j == 100)
+            c.begin(ShakeOff);
+        if (j == 118) {
+            c.area = desk;
+            c.begin(Fall);
+        }
+        if (j >= 37 && c.area.bottom == desk.bottom && j < 77) {
+            if (arc.step(c, .05)) {
+                c.area = {306, 0, 534, 148};
+                c.begin(Land);
+            }
+        } else
+            c.advance(.05);
+        CHECK(cat.prepare(c.sprite()));
+        cat.draw(pet, c.sprite(), c.direction() < 0);
+        place(frame, width, height, pet, int(c.x + .5), int(c.y + .5));
         gif.append(frame);
     }
-    for(int id=ToyBall;id<=ToyLaser;++id){
-        CHECK(rasterToy(id,m,strip.pixels));
+    for (int id = ToyBall; id <= ToyLaser; ++id) {
+        CHECK(rasterToy(id, m, strip.pixels));
         Cat player;
-        player.fit(desk,n,true);
-        player.x=id==ToyBall?42:195;
+        player.fit(desk, n, true);
+        player.x = id == ToyBall ? 42 : 195;
         PlaySession game;
-        game.start(id,player);
-        for(int j=0;j<(id==ToyBall?94:58);j++){
+        game.start(id, player);
+        for (int j = 0; j < (id == ToyBall ? 94 : 58); j++) {
             bg();
             player.advance(.05);
-            CHECK(game.step(player,.05,285+180*std::sin(j*.12),255-75*(1+std::sin(j*.18))*.5));
-            cat.draw(pet,player.sprite(),player.direction()<0);
-            place(frame,width,height,pet,int(player.x+.5),int(player.y+.5));
+            CHECK(game.step(player, .05, 285 + 180 * std::sin(j * .12),
+                            255 - 75 * (1 + std::sin(j * .18)) * .5));
+            CHECK(cat.prepare(player.sprite()));
+            cat.draw(pet, player.sprite(), player.direction() < 0);
+            place(frame, width, height, pet, int(player.x + .5), int(player.y + .5));
             readIcon(game.frame());
-            place(frame,width,height,icon,int(game.x+.5)-m/2,int(game.y+.5)-m/2);
+            place(frame, width, height, icon, int(game.x + .5) - m / 2, int(game.y + .5) - m / 2);
             gif.append(frame);
         }
     }
     gif.finish();
     puts("PASS 60 toy frames. Model-driven review, 466 frames");
 }
+void socialReview() {
+    constexpr int n = 96, w = 660, h = 205;
+    Surface sprite;
+    CHECK(sprite.create(n));
+    Tabby cat, friendArt;
+    cat.companions = friendArt.companions = rasterCompanions;
+    friendArt.species = Midnight;
+    CHECK(cat.load(n) && friendArt.load(n));
+    Cat l, r;
+    Area desk{0, 0, w, 177};
+    l.fit(desk, n, true);
+    r.fit(desk, n, true);
+    l.x = 26;
+    r.x = 222;
+    l.facing = 1;
+    r.facing = -1;
+    l.begin(Idle);
+    r.begin(Sit);
+    r.species = Midnight;
+    Together scene;
+    CHECK(scene.startPair(l, r, 0, 1, 0, w));
+    Review gif(L"../alpha50/together.gif", w, h, true);
+    int count = 0;
+    for (int step = 0; step < 250; step++) {
+        if (scene.active()) {
+            if (!scene.step(l, r, .05))
+                scene.finish(l, r);
+        } else {
+            if (step == 199) {
+                l.easeTo(Sit);
+                r.easeTo(Sit);
+            }
+            if (step == 216)
+                l.begin(Nest);
+            if (step == 225)
+                r.begin(Nuzzle);
+            l.advance(.05);
+            r.advance(.05);
+        }
+        Buffer pixels(w * h, 0xffffefd9);
+        std::fill(pixels.begin() + 177 * w, pixels.end(), 0xffdba977);
+        std::fill(pixels.begin() + 180 * w, pixels.end(), 0xff684839);
+        for (auto pair : {std::pair{&l, &cat}, std::pair{&r, &friendArt}}) {
+            auto& [actor, art] = pair;
+            CHECK(art->prepare(actor->sprite()));
+            art->draw(sprite, actor->sprite(), actor->direction() < 0);
+            place(pixels, w, h, sprite, int(std::round(actor->x)), int(std::round(actor->y)));
+        }
+        gif.append(pixels);
+        ++count;
+    }
+    gif.finish();
+    CHECK(count == 250);
+    printf("duo timeline frames=%d\n", count);
+    constexpr int across = 10, sheetWidth = across * 112, height = 7 * 114;
+    Buffer board(sheetWidth * height, 0xff22303e);
+    int row = 0;
+    for (Pose pose : {Walk, Run, Settle, Bow, Peer, Nuzzle, Nest}) {
+        if (!(row % 2))
+            std::fill_n(board.begin() + row * 114 * sheetWidth, 114 * sheetWidth, 0xfffff1e5);
+        for (int j = 0; j < across; j++) {
+            int idx = first(pose) + int(std::round(j * (frames[pose] - 1) / 9.));
+            CHECK(cat.prepare(idx));
+            cat.draw(sprite, idx, false);
+            place(board, sheetWidth, height, sprite, j * 112 + 8, row * 114 + 8);
+        }
+        ++row;
+    }
+    Review study(L"../alpha50/steps.png", sheetWidth, height, false);
+    study.append(board);
+    study.finish();
+}
 void animate() {
     // Deliberately condensed sequence for visual review, no implication of a real desktop capture.
     constexpr int w = 520, h = 252;
     Tabby tabby;
+    tabby.companions = rasterCompanions;
     Surface s;
     CHECK(tabby.load(112) && s.create(112));
     Cat c;
@@ -327,7 +439,7 @@ void animate() {
     c.x = 8;
     c.begin(Walk);
     c.life = 5;
-    Review gif(L"../alpha30/motion.gif", w, h, true);
+    Review gif(L"../alpha50/motion.gif", w, h, true);
     int total = 0;
     for (int i = 0; i < 324; i++) {
         if (i == 84)
@@ -354,6 +466,7 @@ void animate() {
         if (i == 254)
             c.drop(true);
         c.advance(.05);
+        CHECK(tabby.prepare(c.sprite()));
         tabby.draw(s, c.sprite(), c.direction() < 0);
         Buffer frame(w * h, 0xff22303e);
         std::fill(frame.begin() + w * (h - 16), frame.end(), 0xff354556);
@@ -372,18 +485,28 @@ int wmain(int argc, wchar_t** argv) {
     verifyResource(argv[1]);
     inspect();
     family();
+    socialReview();
     animate();
     playReview();
     ComPtr<IWICBitmapDecoder> dec;
-    OK(factory->CreateDecoderFromFilename(L"../alpha30/motion.gif", nullptr, GENERIC_READ,
+    OK(factory->CreateDecoderFromFilename(L"../alpha50/motion.gif", nullptr, GENERIC_READ,
                                           WICDecodeMetadataCacheOnDemand, &dec));
     UINT count{};
     OK(dec->GetFrameCount(&count));
     CHECK(count == 324);
     puts("PASS decoded animation count");
     dec.Reset();
-    OK(factory->CreateDecoderFromFilename(L"../alpha30/play.gif",nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&dec));
-    OK(dec->GetFrameCount(&count)); CHECK(count==466); dec.Reset();
+    OK(factory->CreateDecoderFromFilename(L"../alpha50/play.gif", nullptr, GENERIC_READ,
+                                          WICDecodeMetadataCacheOnDemand, &dec));
+    OK(dec->GetFrameCount(&count));
+    CHECK(count == 466);
+    dec.Reset();
+    OK(factory->CreateDecoderFromFilename(L"../alpha50/together.gif", nullptr, GENERIC_READ,
+                                          WICDecodeMetadataCacheOnDemand, &dec));
+    OK(dec->GetFrameCount(&count));
+    CHECK(count == 250);
+    dec.Reset();
+    puts("PASS decoded two-pet sequence");
     factory.Reset();
     CoUninitialize();
     return 0;

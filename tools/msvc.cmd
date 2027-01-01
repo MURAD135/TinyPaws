@@ -7,6 +7,44 @@ if not exist build mkdir build
 pushd build
 set "CL=/std:c++20 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /D_WIN32_WINNT=0x0A00 /permissive- /guard:cf /nologo /I../src"
 set "LINK=/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /guard:cf /Brepro /nologo"
+if "%1"=="raster" (
+ rc /nologo /I ..\art /I ..\src /fo raster.res ..\src\app.rc || exit /b 1
+ cl /WX ..\tests\raster.cpp raster.res user32.lib gdi32.lib gdiplus.lib d2d1.lib windowscodecs.lib ole32.lib uuid.lib /Fe:raster.exe /link /manifest:no
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
+if "%1"=="followup" (
+ cl /WX ..\tests\followup.cpp user32.lib uuid.lib /Fe:followup.exe
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
+if "%1"=="cache" (
+ cl ..\tests\cache.cpp ..\src\friends.cpp gdiplus.lib gdi32.lib ole32.lib user32.lib windowscodecs.lib uuid.lib /Fe:cache.exe
+ if errorlevel 1 exit /b 1
+ cache.exe
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
+if "%1"=="mac-core" (
+ cl /I../tests ..\macos\SharedTests.cpp /Fe:mac-core.exe
+ if errorlevel 1 exit /b 1
+ mac-core.exe
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
+if "%1"=="export" (
+ cl ..\tools\export.cpp ..\src\friends.cpp gdiplus.lib user32.lib gdi32.lib ole32.lib /Fe:export.exe
+ if errorlevel 1 exit /b 1
+ export.exe
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
+if "%1"=="codec" (
+ cl ..\tools\codec.cpp windowscodecs.lib ole32.lib cabinet.lib uuid.lib || exit /b 1
+ codec.exe
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
 if "%1"=="compare" (
  cl ..\tools\compare.cpp gdi32.lib user32.lib gdiplus.lib
  if errorlevel 1 exit /b 1

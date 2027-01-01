@@ -1,5 +1,5 @@
 #pragma once
-#include "poses.hpp"
+#include "gait.hpp"
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -13,7 +13,8 @@ struct Area {
 };
 struct Gates {
     bool hidden{}, paused{}, locked{}, off{}, suspended{}, fullscreen{};
-    bool invisible() const { return hidden || locked || off || suspended || fullscreen; }
+    bool invisible() const { return hidden || locked || off || suspended || fullscreen || excluded; }
+    bool excluded{};
     bool frozen() const { return invisible() || paused; }
 };
 struct Cat {
@@ -28,7 +29,46 @@ struct Cat {
     bool shaken = false, afterShake = false;
     double speed = 1., tempo = 1., socialWait = 0., sniffWait = 0.;
     int pendingFacing = 0;
-    double airVX{};
+    Pose afterSettle = Sit;
+    bool turnAfterPeek{};
+    void scout() {
+        if (pose == Walk || pose == Run) {
+            begin(Peer);
+            turnAfterPeek = true;
+        }
+    }
+    double blinkAt = 2.6;
+    void easeTo(Pose goal) {
+        if (!reduced && !airborne() &&
+            ((goal == Sit && (pose == Run || pose == Walk || pose == Idle)) ||
+             ((goal == Walk || goal == Idle || goal == Run || goal == Sniff) && pose == Sit))) {
+            afterSettle = goal;
+            begin(Settle);
+        } else
+            begin(goal);
+    }
+    void strideBy(double dx, bool running) {
+        phase += std::abs(dx) * side / (n * travelPerCycle(species, running));
+        phase -= std::floor(phase);
+    }
+    // Use a short closed-eye exposure; an idle frame may otherwise last half a second.
+    bool blinking() const { return !reduced && clock >= blinkAt && clock < blinkAt + .118; }
+
+    double airVX{}, drift{};
+    // Respect deliberate interaction. Only a pet approaching a pointer can yield.
+    bool makeRoom(double px, double py) {
+        if (pinned || reduced || (pose != Walk && pose != Run) || py < y - .15 * n || py > y + 1.1 * n)
+            return false;
+        double ahead = (px - x - n * .5) * facing;
+        if (ahead <= 0 || ahead > n * (pose == Run ? 1.32 : .98))
+            return false;
+        double behind = facing > 0 ? x - area.x : area.right - x - n;
+        if (behind < n * .48 || (previous == Pivot && clock < 1.))
+            begin(Sit);
+        else
+            turn();
+        return true;
+    }
     // Integrate the ease-in curve rather than sampling its last point. This keeps
     // the distance almost independent of the selected presentation rate.
     static double rampArea(double t, double duration) {
@@ -51,10 +91,15 @@ struct Cat {
             begin(Carry);
         shaken = dizzy && !reduced;
     }
-    void drop(bool released) {
+    void drop(bool released, double offset = 0) {
         bool dizzy = shaken && released && !reduced;
         begin(Fall);
         afterShake = dizzy;
+        if (released && !dizzy && !pinned && !reduced && y < floor() - n * .18) {
+            drift = std::clamp(offset, -1.45 * n, 1.45 * n);
+            if (drift)
+                facing = drift > 0 ? 1 : -1;
+        }
     }
     // Two pets on the same ledge. Yield before contact, including while running.
     // Only the approaching animal changes state. A sleeping neighbour is never woken.
@@ -111,6 +156,16 @@ struct Cat {
     }
     double length(Pose p) {
         switch (p) {
+        case Settle:
+            return .43;
+        case Bow:
+            return .93;
+        case Peer:
+            return 1.26;
+        case Nest:
+            return .85;
+        case Nuzzle:
+            return 1.77;
         case Wiggle:
             return .60;
         case Reach:
@@ -195,10 +250,14 @@ struct Cat {
                 tempo = pace[species] * (.92 + .16 * random());
             }
         }
+        drift = 0;
+        turnAfterPeek = false;
         previous = pose;
         pose = p;
         clock = 0;
         life = length(p);
+        if (p == Sit || p == Idle)
+            blinkAt = 1.8 + random() * 2.1;
         if (p != Walk && p != Run)
             phase = 0;
         if (!airborne())
@@ -228,6 +287,24 @@ struct Cat {
     }
     void decide() {
         switch (pose) {
+        case Settle:
+            begin((pinned || reduced) ? Sit : afterSettle);
+            return;
+        case Nest:
+            begin(Sleeping);
+            return;
+        case Bow:
+            begin(pinned || reduced ? Idle : Bat);
+            return;
+        case Peer:
+            if (turnAfterPeek && !pinned && !reduced)
+                turn();
+            else
+                begin(Idle);
+            return;
+        case Nuzzle:
+            begin(Sit);
+            return;
         case Wiggle:
             begin(pinned || reduced ? Sit : Jump);
             return;
@@ -272,7 +349,7 @@ struct Cat {
             begin(pinned || reduced ? Sit : Jump);
             return;
         case Tuck:
-            begin(Yawn);
+            begin(reduced ? Yawn : Nest);
             return;
         case Dizzy:
             begin(Sit);
@@ -281,7 +358,7 @@ struct Cat {
             begin(afterShake && !reduced ? Dizzy : Idle);
             return;
         case Run:
-            begin(Sit);
+            easeTo(Sit);
             return;
         default:
             break;
@@ -291,6 +368,11 @@ struct Cat {
             return;
         }
         double dice = random();
+        if (pose == Sit && !reduced && rest <= 0 && dice < .29) {
+            rest = 22 + 20 * random();
+            begin(dice < .17 ? Nuzzle : Nest);
+            return;
+        }
         if (!pinned && !reduced && random() < .19 && previous != Pivot) {
             turn();
             return;
@@ -302,14 +384,15 @@ struct Cat {
                 return;
             }
             double pick = random();
-            begin(pick < .32   ? Sniff
-                  : pick < .56 ? Listen
-                  : pick < .78 ? Bat
-                  : pinned     ? Groom
-                  : pick < .83 ? Crouch
-                  : pick < .89 ? Wiggle
-                  : pick < .94 ? ShakeOff
-                               : Hop);
+            easeTo(pick < .21   ? Sniff
+                   : pick < .32 ? Bow
+                   : pick < .56 ? Listen
+                   : pick < .78 ? Bat
+                   : pinned     ? Groom
+                   : pick < .83 ? Crouch
+                   : pick < .89 ? Wiggle
+                   : pick < .94 ? ShakeOff
+                                : Hop);
             return;
         }
         if (dice < .09 && rest <= 0 && !reduced) {
@@ -322,24 +405,26 @@ struct Cat {
             return;
         }
         if (dice < .32 + curiosity * .1 && pose != Idle) {
-            begin(Idle);
+            easeTo(Idle);
             return;
         }
         if (dice < .55 || pinned || reduced || pose == Walk) {
-            begin(Sit);
+            easeTo(Sit);
             return;
         }
         if (dice > .97 - happiness * .11 && rest <= 0) {
-            begin(Run);
+            easeTo(Run);
             rest = 22;
             return;
         }
-        begin(Walk);
+        easeTo(Walk);
     }
     void advance(double dt) {
         if (dt <= 0 || pose == Carry)
             return;
         clock += dt;
+        if ((pose == Sit || pose == Idle) && clock >= blinkAt + .118)
+            blinkAt = clock + 2.0 + random() * 3.0;
         sniffWait = std::max(0., sniffWait - dt);
         socialWait = std::max(0., socialWait - dt);
         rest = std::max(0., rest - dt);
@@ -364,8 +449,7 @@ struct Cat {
             auto was = x;
             x += step * facing;
             bound();
-            phase += std::abs(x - was) * side / (n * stride(running));
-            phase -= std::floor(phase);
+            strideBy(x - was, running);
             if ((x <= area.x && facing < 0) || (x >= area.right - n && facing > 0)) {
                 if (!pinned && !reduced && was > area.x && was < area.right - n)
                     turn();
@@ -383,6 +467,20 @@ struct Cat {
             if (!pinned)
                 x += airVX * t;
             const double gravity = 14 * n;
+            if (drift) {
+                if (pinned || reduced)
+                    drift = 0;
+                else {
+                    // Integrate only to impact, even when a long frame spans the landing.
+                    const double hit =
+                        (std::sqrt(velocity * velocity + 2 * gravity * std::max(0., floor() - y)) -
+                         velocity) /
+                        gravity;
+                    double remaining = drift * std::exp(-5.8 * std::min(hit, t));
+                    x += drift - remaining;
+                    drift = remaining;
+                }
+            }
             y += velocity * t + gravity * t * t * .5;
             velocity += gravity * t;
             if (y < area.y)
@@ -407,10 +505,20 @@ struct Cat {
         case Walk:
         case Run:
             return first(pose) + nearestStep(phase, count);
-        case Sit:
-        case Idle:
-            fraction = std::fmod(clock, 3.8) / 3.8;
+        case Settle:
+            if (afterSettle != Sit)
+                fraction = 1 - fraction;
             break;
+        case Sit:
+        case Idle: {
+            if (reduced)
+                return first(pose);
+            int closed = pose == Sit ? 8 : 6;
+            if (blinking())
+                return first(pose) + closed;
+            int k = int(std::fmod(clock, 3.8) / 3.8 * (count - 1));
+            return first(pose) + k + (k >= closed);
+        }
         case Jump:
             fraction = clock / .48;
             break;
@@ -452,8 +560,13 @@ struct Cat {
                                                    : 1500;
         if (reduced && !airborne())
             return 1000;
-        if (pose == Sit || pose == Idle)
-            return battery || mode == 0 ? 500 : 240;
+        if (pose == Sit || pose == Idle) {
+            double period = 3.8 / (frames[pose] - 1);
+            double next = std::min(life - clock, period - std::fmod(clock, period));
+            if (blinking() || (!battery && mode != 0))
+                next = std::min(next, blinkAt + (blinking() ? .118 : 0) - clock);
+            return std::clamp(int(std::ceil(1000 * next)), 20, 550);
+        }
         if (battery || mode == 0)
             return pose == Walk ? 73 : 83;
         if (mode == 3)

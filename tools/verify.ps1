@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)][ValidatePattern('^r[0-9]+$')][string]$Revision)
 $ErrorActionPreference='Stop'
-$dir=(Resolve-Path "$PSScriptRoot\..\UserTesting\v0.3.0-alpha.1\$Revision").Path
+$dir=(Resolve-Path "$PSScriptRoot\..\UserTesting\v0.5.0-alpha.1\$Revision").Path
 $target=(New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('TinyPaws-verify-'+[guid]::NewGuid().ToString('N')))).FullName
-$zip="TinyPaws-0.3.0-alpha.1-$Revision-win-x64.zip"
+$zip="TinyPaws-0.5.0-alpha.1-$Revision-win-x64.zip"
 $names=@('TinyPaws.exe',$zip)
 $lines=Get-Content -LiteralPath "$dir\SHA256SUMS.txt"
 if($lines.Count -ne 2){throw 'Expect two entries'}
@@ -23,7 +23,7 @@ $binary=Get-Item -LiteralPath "$target\TinyPaws.exe"
 if((Get-FileHash $binary.FullName).Hash -ne $lines[0].Substring(0,64)){throw 'Extracted payload differs'}
 $meta=$binary.VersionInfo
 if($meta.ProductName -cne 'TinyPaws' -or $meta.CompanyName -cne 'Murad Adnan Khayoon' -or
- $meta.ProductVersion -cne '0.3.0-alpha.1' -or $meta.LegalCopyright -cne 'Copyright © 2026 Murad Adnan Khayoon.' -or
+ $meta.ProductVersion -cne '0.5.0-alpha.1' -or $meta.LegalCopyright -cne 'Copyright © 2026 Murad Adnan Khayoon.' -or
  $meta.Comments -cne 'Created & Developed by Murad Adnan Khayoon | إنشاء وتطوير مراد عدنان خيون' -or !$meta.IsPreRelease){throw 'Mismatch in credits or prerelease version'}
 $meta | Format-List ProductName,CompanyName,FileVersion,Comments,LegalCopyright,IsPreRelease
 $bytes=[IO.File]::ReadAllBytes($binary.FullName)

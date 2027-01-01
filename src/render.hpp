@@ -57,12 +57,15 @@ struct Tabby {
     struct Strip {
         std::unique_ptr<Span[]> lines;
         std::unique_ptr<DWORD[]> pixels;
+        size_t bytes{};
+        unsigned long long lastUse{};
     };
     std::array<Strip, rows> bands{};
     using Rasterize = bool (*)(int, int, int, DWORD*);
     Rasterize companions{};
     int species{};
     size_t retained{};
+    unsigned long long clock{};
     static bool pack(Strip& band, const DWORD* pixels, int n, size_t& used) {
         band.lines.reset(new (std::nothrow) Span[n * columns]);
         if (!band.lines)
@@ -85,27 +88,61 @@ struct Tabby {
             auto l = band.lines[i];
             memcpy(band.pixels.get() + l.offset, pixels + i * n + l.begin, (l.end - l.begin) * 4);
         }
-        used += sizeof(Span) * n * columns + count * 4;
+        band.bytes = sizeof(Span) * n * columns + count * 4;
+        used += band.bytes;
         return true;
     }
-    // The optional vector companions have 22 strips. Prepare a strip once on its first use.
-    // The main cat still uses a single sequential decode of the embedded image.
+    // Frequent actions are prefiltered once. Other bands use the same articulated
+    // artwork as the gallery. Bound additional large-scale ginger buffers.
     bool prepare(int idx) {
         if (idx < 0 || idx >= first(Count) || !cell)
             return false;
         int b = idx / columns;
-        if (bands[b].pixels)
+        if (bands[b].pixels) {
+            bands[b].lastUse = ++clock;
             return true;
-        if (!companions || species == Ginger)
+        }
+        if (!companions || (species == Ginger && b < coreRows))
             return false;
         std::unique_ptr<DWORD[]> strip(new (std::nothrow) DWORD[cell * cell * columns]);
         Strip next;
         size_t cost = 0;
         if (!strip || !companions(species, cell, b, strip.get()) || !pack(next, strip.get(), cell, cost))
             return false;
+        if (species == Ginger) {
+            int ready = 0, oldest = -1;
+            for (int j = coreRows; j < rows; j++)
+                if (bands[j].pixels) {
+                    ++ready;
+                    if (oldest < 0 || bands[j].lastUse < bands[oldest].lastUse)
+                        oldest = j;
+                }
+            if (ready >= (cell > 112 ? 3 : 5) && oldest >= 0) {
+                retained -= bands[oldest].bytes;
+                bands[oldest] = {};
+            }
+        }
+        next.lastUse = ++clock;
         bands[b] = std::move(next);
         retained += cost;
         return true;
+    }
+    // The companion budget is per live window. Evict only whole cold strips and
+    // always retain the requested one. Keep the unbounded inspector for lossless comparisons.
+    void trim(size_t budget, int idx) {
+        if (species == Ginger)
+            return;
+        while (retained > budget) {
+            int oldest = -1;
+            for (int b = 0; b < rows; b++)
+                if (b != idx / columns && bands[b].pixels &&
+                    (oldest < 0 || bands[b].lastUse < bands[oldest].lastUse))
+                    oldest = b;
+            if (oldest < 0)
+                return;
+            retained -= bands[oldest].bytes;
+            bands[oldest] = {};
+        }
     }
     int cell{};
     bool load(int size) {
@@ -147,13 +184,13 @@ struct Tabby {
             FAILED(f->CreateDecoder(GUID_ContainerFormatPng, nullptr, &decoder)) ||
             FAILED(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
             FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || w != columns * side ||
-            h != rows * side || FAILED(f->CreateFormatConverter(&rgba)) ||
+            h != coreRows * side || FAILED(f->CreateFormatConverter(&rgba)) ||
             FAILED(rgba->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                     nullptr, 0, WICBitmapPaletteTypeCustom)) ||
             FAILED(f->CreateBitmapScaler(&scaled)) ||
-            FAILED(scaled->Initialize(rgba.Get(), n * columns, n * rows, WICBitmapInterpolationModeFant)))
+            FAILED(scaled->Initialize(rgba.Get(), n * columns, n * coreRows, WICBitmapInterpolationModeFant)))
             return false;
-        for (int b = 0; b < rows; b++) {
+        for (int b = 0; b < coreRows; b++) {
             WICRect rect{0, b * n, columns * n, n};
             if (FAILED(scaled->CopyPixels(&rect, n * columns * 4, n * n * columns * 4,
                                           reinterpret_cast<BYTE*>(strip.get()))) ||
@@ -192,16 +229,42 @@ struct Renderer {
     Tabby atlas;
     Surface image;
     int last = -1, dir{}, left{}, top{};
-    bool paint(HWND pet, int x, int y, int n, int idx, int facing, bool force = false) {
-        bool changed = force || idx != last || dir != facing || n != image.width;
+    unsigned residual{};
+    size_t companionBudget = 4u * 1024 * 1024;
+    // Translate one image by a fraction of a pixel. Interpolate in premultiplied
+    // space, including coverage, so a dark or light background leaves no fringe.
+    static DWORD between(DWORD current, DWORD prior, unsigned amount) {
+        const auto channels = [&](DWORD a, DWORD b) {
+            return ((((a & 0x00ff00ffu) * (256 - amount) + (b & 0x00ff00ffu) * amount) + 0x00800080u) >> 8) &
+                   0x00ff00ffu;
+        };
+        return channels(current, prior) | (channels(current >> 8, prior >> 8) << 8);
+    }
+    static void translate(DWORD* pixels, int n, unsigned amount) {
+        if (!amount)
+            return;
+        for (int y = 0; y < n; y++) {
+            DWORD* line = pixels + n * y;
+            for (int x = n - 1; x > 0; --x)
+                if (line[x] != line[x - 1])
+                    line[x] = between(line[x], line[x - 1], amount);
+            line[0] = between(line[0], 0, amount);
+        }
+    }
+    bool paint(HWND pet, int x, int y, int n, int idx, int facing, bool force = false, unsigned amount = 0) {
+        bool changed = force || idx != last || dir != facing || n != image.width || residual != amount;
         if (!changed && left == x && top == y)
             return true;
         if (image.width != n && (!atlas.load(n) || !image.create(n)))
             return false;
         if (!atlas.prepare(idx))
             return false;
-        if (changed)
+        if (atlas.species != Ginger && atlas.retained > companionBudget)
+            atlas.trim(companionBudget, idx);
+        if (changed) {
             atlas.draw(image, idx, facing < 0);
+            translate(image.pixels, n, amount);
+        }
         POINT pos{x, y}, origin{};
         SIZE size{n, n};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -211,6 +274,7 @@ struct Renderer {
             return false;
         }
         last = idx;
+        residual = amount;
         dir = facing;
         left = x;
         top = y;
