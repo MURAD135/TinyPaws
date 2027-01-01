@@ -19,6 +19,7 @@ struct Panel {
     Settings* cfg{};
     Renderer* renderer{};
     int dpi = 96;
+    int fontDpi{};
     bool about{}, dark{}, error{}, recovery{};
     HFONT title{}, normal{}, bold{};
     HBRUSH bg{};
@@ -313,6 +314,7 @@ struct Panel {
             if (v)
                 DeleteObject(v);
         title = normal = bold = nullptr;
+        fontDpi = 0;
         if (bg)
             DeleteObject(bg);
         bg = nullptr;
@@ -321,13 +323,16 @@ struct Panel {
         field = nullptr;
     }
     void style() {
-        release();
         DWORD d = 1, len = sizeof d;
-        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &d, &len);
-        dark = cfg->theme == 2 || (cfg->theme == 0 && d == 0);
+        if (cfg->theme == 0)
+            RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &d, &len);
+        const bool requested = cfg->theme == 2 || (cfg->theme == 0 && d == 0);
+        const bool paletteChange = !bg || !field || requested != dark;
+        dark = requested;
         BOOL value = dark;
-        DwmSetWindowAttribute(hwnd, 20, &value, sizeof value);
+        if (paletteChange)
+            DwmSetWindowAttribute(hwnd, 20, &value, sizeof value);
         base = dark ? RGB(28, 30, 36) : RGB(248, 248, 250);
         tile = dark ? RGB(46, 50, 60) : RGB(233, 235, 241);
         fg = dark ? RGB(250, 249, 246) : RGB(32, 36, 47);
@@ -335,15 +340,44 @@ struct Panel {
         accent = dark ? RGB(255, 181, 110) : RGB(150, 59, 13);
         hover = dark ? RGB(66, 68, 79) : RGB(220, 222, 232);
         banner = dark ? RGB(65, 47, 40) : RGB(255, 233, 208);
-        bg = CreateSolidBrush(base);
-        field = CreateSolidBrush(tile);
+        if (paletteChange) {
+            if (bg)
+                DeleteObject(bg);
+            if (field)
+                DeleteObject(field);
+            bg = CreateSolidBrush(base);
+            field = CreateSolidBrush(tile);
+        }
+        if (fontDpi == dpi && title && normal && bold)
+            return;
         auto font = [&](int n, int weight) {
             return CreateFontW(-px(n), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         };
-        title = font(25, 650);
-        normal = font(14, 400);
-        bold = font(15, 600);
+        auto heading = font(25, 650);
+        auto body = font(14, 400);
+        auto buttonFont = font(15, 600);
+        if (!heading || !body || !buttonFont) {
+            for (auto h : {heading, body, buttonFont})
+                if (h)
+                    DeleteObject(h);
+            return;
+        }
+        // Controls borrow the button font, including hidden controls on other pages.
+        // Give each borrower its replacement before retiring the old DPI resources.
+        if (bold) {
+            for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                if (SendMessageW(child, WM_GETFONT, 0, 0) == LRESULT(bold))
+                    SendMessageW(child, WM_SETFONT, WPARAM(buttonFont), FALSE);
+            }
+        }
+        for (auto old : {title, normal, bold})
+            if (old)
+                DeleteObject(old);
+        title = heading;
+        normal = body;
+        bold = buttonFont;
+        fontDpi = dpi;
     }
 #ifdef TINYPAWS_UI_AUDIT
     int overflowLine = -1;
@@ -374,13 +408,13 @@ struct Panel {
         SelectObject(dc, old);
     }
     void box(HDC dc, RECT r, COLORREF c) {
-        HBRUSH b = CreateSolidBrush(c);
-        auto prev = SelectObject(dc, b);
+        auto prev = SelectObject(dc, GetStockObject(DC_BRUSH));
+        auto color = SetDCBrushColor(dc, c);
         auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
         RoundRect(dc, r.left, r.top, r.right, r.bottom, px(16), px(16));
         SelectObject(dc, pen);
+        SetDCBrushColor(dc, color);
         SelectObject(dc, prev);
-        DeleteObject(b);
     }
     void paint(HDC dc) {
         bool ar = cfg->arabic != 0;
@@ -814,9 +848,13 @@ struct Panel {
             p->behaviorPage = false;
             p->releaseFocus();
             p->releaseGallery();
+            return 0;
+        case WM_NCDESTROY:
+            // WM_DESTROY runs while buttons may still reference our font.
             p->release();
             p->hwnd = nullptr;
-            return 0;
+            SetWindowLongPtrW(w, GWLP_USERDATA, 0);
+            break;
         }
         return DefWindowProcW(w, msg, wp, lp);
     }

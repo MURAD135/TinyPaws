@@ -1,5 +1,15 @@
 # TinyPaws release notes
 
+## v0.5.0-alpha.1 · revision 4
+
+January 2027 · unsigned Windows x64 prerelease
+
+- Fixed a lost walk or run command during the first half of an edge turn. Both movement modes now head inward on a single request. A ledge with no room still keeps the animal seated.
+- Reused settings fonts across pages and moved their final cleanup until after child controls are gone. The app returns the drawing brush and color after each button.
+- Added shared motion checks across the five species and a separate test of settings resource lifetimes. Two optional CMake targets reproduce simulated-day checks and measure stock Win32 controls without loading TinyPaws.
+- Updated standalone and portable instructions. The Windows and Mac model tests and the Store rehearsal refer to this revision.
+- **Open** · The strict GDI count test after repeated settings cycles failed. [Read the limits and recovery steps](docs/KNOWN_ISSUES.md).
+
 ## v0.5.0-alpha.1 · revision 3
 
 January 2027 preview, built from the December 2026 Windows candidate. This public source update includes the changes made since v0.3.

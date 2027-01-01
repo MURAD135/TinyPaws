@@ -276,7 +276,19 @@ struct Cat {
     void requestGait(Pose p) {
         if (pinned || reduced || airborne())
             return;
+        if (area.right - area.x <= n) {
+            if (pose != Sit)
+                begin(Sit);
+            return;
+        }
         begin(p);
+        // An explicit command may interrupt Pivot before the facing changes.
+        // Resolve direction *after* begin() samples that pose. The autonomous
+        // collision response still owns turns and rests during regular motion.
+        if (x <= area.x)
+            facing = 1;
+        else if (x >= area.right - n)
+            facing = -1;
         // Deliberate play commands should sustain a short dash before resting.
         if (p == Run)
             life = std::max(life, clock + 3.);

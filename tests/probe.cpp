@@ -20,6 +20,7 @@ static double sec() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 static HWND host, pet;
+static HDESK privateFixture{};
 static PROCESS_INFORMATION pi{};
 static double started;
 static bool failed;
@@ -748,8 +749,11 @@ int wmain(int argc, wchar_t** argv) {
     if ((argc != 2 && !simulate) || GetFileAttributesW(L"portable.mode") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"TinyPaws.exe") == INVALID_FILE_ATTRIBUTES)
         return 2;
-    if (!wcscmp(argv[1], L"footprint") && (GetFileAttributesW(L"TinyPaws-05a1") != INVALID_FILE_ATTRIBUTES ||
-                                           GetLastError() != ERROR_FILE_NOT_FOUND))
+    const bool guest = !wcscmp(argv[1], L"guest");
+    const bool checkPanel = guest || !wcscmp(argv[1], L"ui");
+    if ((checkPanel || !wcscmp(argv[1], L"footprint")) &&
+        (GetFileAttributesW(L"TinyPaws-05a1") != INVALID_FILE_ATTRIBUTES ||
+         GetLastError() != ERROR_FILE_NOT_FOUND))
         return 9;
     HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TinyPaws.DesktopPet.alpha1");
     if (mutex) {
@@ -757,28 +761,29 @@ int wmain(int argc, wchar_t** argv) {
         puts("active instance - refused");
         return 3;
     }
-    bool guest = !wcscmp(argv[1], L"guest");
     bool monitorOff = !wcscmp(argv[1], L"launch-suspended");
     bool startup = !wcscmp(argv[1], L"launch-only") || monitorOff;
     if (simulate && (startup || guest))
         return 8;
     std::wstring name = L"TinyPawsTest" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop{};
-    if (!guest && !startup) {
-        desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-        if (!desktop || !SetThreadDesktop(desktop)) {
-            printf("desktop error %lu\n", GetLastError());
-            return 4;
-        }
-    } else if (guest) {
+    if (guest) {
         wchar_t username[64]{};
         DWORD count = 64;
         if (!GetUserNameW(username, &count) || _wcsicmp(username, L"WDAGUtilityAccount"))
             return 5;
     }
+    if (!startup) {
+        desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+        if (!desktop || !SetThreadDesktop(desktop)) {
+            printf("desktop error %lu\n", GetLastError());
+            return 4;
+        }
+        privateFixture = desktop;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     STARTUPINFOW si{sizeof si};
-    if (!guest && !startup)
+    if (!startup)
         si.lpDesktop = name.data();
     wchar_t binary[32768]{};
     GetFullPathNameW(L"TinyPaws.exe", 32768, binary, nullptr);
@@ -840,8 +845,10 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(3000);
             verify(metric(3) == 1, "Shell accepted tray icon");
             verify(metric(0) > 10, "walking updates");
-        } else if (wcscmp(argv[1], L"smoke"))
+        } else if (checkPanel)
             ui();
+        else if (wcscmp(argv[1], L"smoke"))
+            failed = true;
         verify(metric(4) == 0, "renderer");
     } else
         failed = true;
@@ -857,25 +864,42 @@ int wmain(int argc, wchar_t** argv) {
     return failed ? 1 : 0;
 }
 static bool savePanel(HWND w, const wchar_t* name) {
-    if (w != owned(panelClass))
+    // Capture only the child process's settings on the private fixture desktop.
+    // Never substitute the screen, the foreground window or a null HWND.
+    DWORD pid{};
+    if (!privateFixture || GetThreadDesktop(GetCurrentThreadId()) != privateFixture ||
+        !w || w != owned(panelClass) || !IsWindowVisible(w) || IsIconic(w) ||
+        GetWindowThreadProcessId(w, &pid) != pi.dwThreadId || pid != pi.dwProcessId)
         return false;
     RECT r{};
-    GetClientRect(w, &r);
+    if (!GetClientRect(w, &r) || r.right <= 0 || r.bottom <= 0 || r.right > 3200 || r.bottom > 4000)
+        return false;
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB};
     void* px{};
     HBITMAP b = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &px, nullptr, 0);
-    if (!dc || !b)
+    if (!dc || !b || !px) {
+        if (b)
+            DeleteObject(b);
+        if (dc)
+            DeleteDC(dc);
         return false;
+    }
     auto old = SelectObject(dc, b);
-    BOOL ok = PrintWindow(w, dc, PW_CLIENTONLY);
-    GdiFlush();
+    // PrintWindow can ask for a second paint and return a partially drawn page.
+    // Read the existing client surface after completing pending invalidations.
+    const bool ready = old && old != HGDI_ERROR && w == owned(panelClass) &&
+                       RedrawWindow(w, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    HDC client = ready && w == owned(panelClass) ? GetDC(w) : nullptr;
+    BOOL ok = client && BitBlt(dc, 0, 0, r.right, r.bottom, client, 0, 0, SRCCOPY) && GdiFlush();
+    if (client)
+        ReleaseDC(w, client);
     if (ok) {
         Gdiplus::Bitmap img(r.right, r.bottom, r.right * 4, PixelFormat32bppRGB, static_cast<BYTE*>(px));
         CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
         ok = img.Save(name, &png) == Gdiplus::Ok;
-        // A second size for listing review. Only the app-owned client is printed,
+        // A second size for listing review. Only the app-owned client is included,
         // at its real size, on a blank neutral field. Never read the host screen.
         if (ok && r.right <= 1600 && r.bottom <= 1000) {
             Gdiplus::Bitmap canvas(1600, 1000, PixelFormat32bppRGB);
@@ -892,15 +916,17 @@ static bool savePanel(HWND w, const wchar_t* name) {
         }
     }
     if (ok) {
+        int visibleActions = 0;
         for (int id : {ClosePanel, SaveFocus, SavePets, SaveBehavior, Back}) {
             auto actionButton = GetDlgItem(w, id);
             if (!actionButton || !IsWindowVisible(actionButton))
                 continue;
+            ++visibleActions;
             RECT rect{};
             GetWindowRect(actionButton, &rect);
             MapWindowPoints(nullptr, w, (POINT*)&rect, 2);
             // Count contrasting glyphs in the middle, excluding rounded corners and focus border.
-            int pixels = 0;
+            int pixels = 0, area = 0, fill = 0;
             int dx = (rect.right - rect.left) / 5, dy = (rect.bottom - rect.top) / 5;
             auto data = static_cast<const DWORD*>(px);
             bool dark = metric(8) != 0;
@@ -908,14 +934,19 @@ static bool savePanel(HWND w, const wchar_t* name) {
                 for (int x = rect.left + dx; x < rect.right - dx; x++) {
                     if (y < 0 || y >= r.bottom || x < 0 || x >= r.right)
                         continue;
-                    int green = (data[y * r.right + x] >> 8) & 255;
+                    DWORD pixel = data[y * r.right + x] & 0x00ffffffu;
+                    ++area;
+                    fill += pixel == (dark ? 0xffb56eu : 0x963b0du);
+                    int green = (pixel >> 8) & 255;
                     pixels += dark ? green < 90 : green > 185;
                 }
-            printf("caption id=%d pixels=%d\n", id, pixels);
-            verify(pixels >= 8, "primary button text visible");
+            printf("caption id=%d pixels=%d fill=%d area=%d\n", id, pixels, fill, area);
+            verify(pixels >= 8 && pixels * 2 < area && fill * 2 > area, "primary button text visible");
         }
+        verify(visibleActions == 1, "one visible primary action");
     }
-    SelectObject(dc, old);
+    if (old && old != HGDI_ERROR)
+        SelectObject(dc, old);
     DeleteObject(b);
     DeleteDC(dc);
     return ok;

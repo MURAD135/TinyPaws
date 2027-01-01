@@ -37,6 +37,85 @@ static void commonMotionChecks() {
             check(quantized < (run ? 1.5 : 1.), "actual stride quantization budget");
         }
     }
+    // Interrupt a real edge pivot, including both halves of the animation. A new gait
+    // goes inward immediately. Automatic landings keep the existing turn-or-sit policy.
+    int interrupted = 0, plainTurns = 0, changedPace = 0, fromRest = 0;
+    for (int size : {24, 48, 64, 96, 128, 160, 240}) {
+        for (int dir : {-1, 1}) {
+            for (int k = 0; k < SpeciesCount; ++k) {
+                for (Pose action : {Walk, Run}) {
+                    Cat edge;
+                    edge.fit({-480, 0, 2080, 1528}, size, true);
+                    edge.species = Species(k);
+                    edge.facing = dir;
+                    edge.x = dir > 0 ? edge.area.right - size - .05 : edge.area.x + .05;
+                    edge.requestGait(action);
+                    for (int tick = 0; tick < 20 && edge.pose != Pivot; ++tick)
+                        edge.advance(.043);
+                    if (edge.pose != Pivot || edge.pendingFacing != -dir)
+                        continue;
+                    auto inside = [&](const Cat& pet) {
+                        return (pet.x - edge.x) * dir < 0 && pet.facing == -dir && pet.x >= pet.area.x &&
+                               pet.x <= pet.area.right - size && pet.y == pet.floor();
+                    };
+                    Cat plain = edge;
+                    for (int tick = 0; tick < 17; ++tick)
+                        plain.advance(.043);
+                    plainTurns += plain.pose == Walk && inside(plain);
+                    Cat seated = edge;
+                    seated.begin(Sit);
+                    seated.requestGait(action);
+                    seated.advance(.06);
+                    fromRest += seated.pose == action && inside(seated);
+                    for (int tick = 0; tick < 22; ++tick) {
+                        Cat timed = edge;
+                        for (int j = 0; j < tick; ++j)
+                            timed.advance(.020);
+                        if (timed.pose != Pivot)
+                            continue;
+                        for (Pose goal : {action, action == Run ? Walk : Run}) {
+                            Cat pet = timed;
+                            pet.requestGait(goal);
+                            bool ok = pet.x == edge.x && pet.pose == goal && pet.facing == -dir;
+                            for (int j = 0; j < 8; ++j) {
+                                pet.advance(.043);
+                                ok &= pet.pose == goal && inside(pet);
+                            }
+                            (goal == action ? interrupted : changedPace) += ok;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    printf("edge controls=%d repeat=%d switch=%d fromRest=%d\n", plainTurns, interrupted, changedPace,
+           fromRest);
+    check(plainTurns == 140, "automatic edge pivot remains intact");
+    check(interrupted == 3080, "repeated gait during an edge turn moves inward at every phase");
+    check(changedPace == 3080, "opposite gait during an edge turn moves inward at every phase");
+    check(fromRest == 140, "first gait from rest facing out starts inward");
+    Cat confinedPet;
+    confinedPet.fit({-64, 0, 0, 600}, 64, true);
+    confinedPet.begin(Sit);
+    confinedPet.requestGait(Run);
+    check(confinedPet.pose == Sit && confinedPet.x == -64, "no gait when the ledge has no spare width");
+    Cat protectedPet;
+    protectedPet.fit({0, 0, 800, 600}, 64, true);
+    protectedPet.x = 0;
+    protectedPet.facing = -1;
+    protectedPet.begin(Sit);
+    protectedPet.pinned = true;
+    protectedPet.requestGait(Walk);
+    bool kept = protectedPet.pose == Sit && protectedPet.facing == -1;
+    protectedPet.pinned = false;
+    protectedPet.reduced = true;
+    protectedPet.requestGait(Run);
+    kept &= protectedPet.pose == Sit && protectedPet.facing == -1;
+    protectedPet.reduced = false;
+    protectedPet.begin(Fall);
+    protectedPet.requestGait(Walk);
+    check(kept && protectedPet.pose == Fall && protectedPet.facing == -1,
+          "manual direction does not override pin, reduced motion or flight");
     bool settle = true;
     for (int hz : {12, 24, 30, 60}) {
         Cat c;

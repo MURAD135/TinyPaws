@@ -11,15 +11,17 @@ Developed by Murad Adnan Khayoon · تطوير: مراد عدنان خيون
 
 TinyPaws starts with one orange tabby on the taskbar. Click to pet it, drag to move it, or let it doze while you work. Add a black cat, a corgi, a penguin or a rabbit from the notification area. Each companion has its own movement, name and activity level. The Windows app runs offline without an account or an installer.
 
-## Try v0.5.0-alpha.1 · r3
+## Try v0.5.0-alpha.1 · r4
 
-This is an **unsigned Windows x64 prerelease**. The tested system ran Windows 11. Windows 10 x64 is a build target and still needs separate verification. A Windows Sandbox test blocked this executable under Application Control. Respect your device's security policy if it blocks the app.
+In r4, a new walk or run command turns a pet back onto its ledge even if it arrives halfway through a turn. The settings panel reuses fonts until its display scale changes.
 
-1. Open the [release page](https://github.com/MURAD135/TinyPaws/releases). Choose `TinyPaws.exe` or extract the complete Windows portable ZIP to a writable folder.
+This is an **unsigned Windows x64 prerelease**. The tested system ran Windows 11. Windows 10 x64 remains unverified. Two required DPI functions rule out builds earlier than version 1607. A Windows Sandbox test blocked this executable under Application Control. Respect your device's security policy if it blocks the app.
+
+1. Download [TinyPaws.exe](https://github.com/MURAD135/TinyPaws/releases/download/v0.5.0-alpha.1/TinyPaws.exe) or the [portable ZIP](https://github.com/MURAD135/TinyPaws/releases/download/v0.5.0-alpha.1/TinyPaws-0.5.0-alpha.1-r4-win-x64.zip). Extract the complete ZIP into a writable folder if you choose the portable version.
 2. Exit an older TinyPaws instance from the tray, then open the new executable. The cat appears near the taskbar.
 3. Click the tray icon for settings. Right-click the cat or tray icon for commands. Closing settings leaves pets running. Choose **Exit** in the tray menu to quit.
 
-Use [SHA256SUMS.txt](https://github.com/MURAD135/TinyPaws/releases) to compare downloads. A matching digest verifies file integrity. It does not create a trusted publisher signature.
+Use [SHA256SUMS.txt](https://github.com/MURAD135/TinyPaws/releases/download/v0.5.0-alpha.1/SHA256SUMS.txt) to compare downloads. A matching digest verifies file integrity. It does not create a trusted publisher signature.
 
 ![A sheet showing the orange cat, black cat, corgi, penguin and rabbit in five different activities](docs/family.png)
 
@@ -50,7 +52,9 @@ A nearby pet, a stable visible edge and enough room matter. Unpin and turn off r
 
 Windows stores preferences in `%LOCALAPPDATA%\TinyPaws-05a1`. The portable package stores a separate folder beside the executable. This version leaves older profiles in place. Choose **Ultra Light** for quieter animation. Balanced is the default. An optional 60 Hz target is available on external power.
 
-[Architecture](docs/ARCHITECTURE.md) · [Performance and limits](docs/VALIDATION.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
+**Open issue.** In a 600-cycle settings test the process-wide GDI object count increased by two from the warmed baseline and then stayed flat. The strict test failed. [Known issues](docs/KNOWN_ISSUES.md) gives the results and the limits of the separate checks of resources owned by the app.
+
+[Architecture](docs/ARCHITECTURE.md) · [Validation](docs/VALIDATION.md) · [Performance](docs/PERFORMANCE.md) · [Test guide](docs/TESTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
 
 ## Build from source
 

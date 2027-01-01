@@ -91,6 +91,12 @@ if "%1"=="display" (
  if errorlevel 1 exit /b 1
  exit /b 0
 )
+if "%1"=="ownership" (
+ rc /nologo /I ..\art /I ..\src /fo ownership.res ..\src\app.rc || exit /b 1
+ cl /WX ..\tests\ownership.cpp ..\src\friends.cpp ownership.res user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib windowscodecs.lib dwmapi.lib comctl32.lib msimg32.lib advapi32.lib uuid.lib /link /manifest:no
+ if errorlevel 1 exit /b 1
+ exit /b 0
+)
 if "%1"=="preview" (
  rc /nologo /I ..\art /I ..\src /fo preview.res ..\src\app.rc || exit /b 1
  cl ..\tests\preview.cpp ..\src\friends.cpp preview.res user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib windowscodecs.lib dwmapi.lib comctl32.lib msimg32.lib advapi32.lib uuid.lib /link /manifest:no

@@ -1,4 +1,6 @@
 /build/
+/build-vs/
+/stock.csv
 /out/
 /evidence/
 /alpha30/

@@ -1,15 +1,20 @@
 # Match every RGB scanline to the Win32 client. Keep all input frames as captured.
-param([Parameter(Mandatory)][ValidatePattern('^r[0-9]+$')][string]$Revision,[switch]$Stage)
+param([Parameter(Mandatory)][ValidatePattern('^r[0-9]+$')][string]$Revision,[switch]$Stage,
+ [ValidatePattern('^[a-z0-9-]{1,24}$')][string]$Attempt='first',[switch]$Separate)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $root=(Resolve-Path "$PSScriptRoot\..").Path
 $in=Join-Path $root "evidence\a50\$Revision-ui"
+if($Attempt -cne 'first'){$in+="-$Attempt"}
 $dest=Join-Path $root 'store\Listing\Captures'
+if($Separate){$dest=Join-Path $root "build\listing-$Revision-$Attempt"}
 $expected=(Get-Content "$root\evidence\a50\$Revision-build\inputs.log"|Where-Object {$_ -cmatch '^[0-9A-F]{64}  TinyPaws\.exe$'})
 if(!$expected -or (Get-Content "$in\result.log" -Raw).Trim() -cne 'exit=0'){throw 'Unverified native capture session'}
 if(Test-Path "$in\TinyPaws.exe"){
  if(((Get-FileHash "$in\TinyPaws.exe").Hash+'  TinyPaws.exe') -cne $expected){throw 'Wrong native capture binary'}
 }elseif($Stage){throw 'Staging requires the original test folder with the native executable'}
+$buttons=@(& "$PSScriptRoot\check-ui.ps1" -Directory $in)
+if($buttons.Count -ne 20 -or $buttons.accepted -contains $false){throw 'Missing button pixels'}
 function Get-CropHash([string]$File,[bool]$Listing) {
  $image=[Drawing.Bitmap]::new($File)
  try {

@@ -1,40 +1,54 @@
-TinyPaws v0.5.0-alpha.1 | Windows x64 | Internal preview
+TinyPaws v0.5.0-alpha.1 · r4 · Windows x64
 Created & Developed by Murad Adnan Khayoon
 إنشاء وتطوير مراد عدنان خيون
 Copyright © 2026 Murad Adnan Khayoon.
 
-Extract the entire ZIP to a writable folder. Run TinyPaws.exe.
-Click the orange cat to pet it, double-click to play, drag to move.
-Right-click the cat or the notification-area icon for controls.
-Click the tray icon for settings. Click the size number to jump between presets.
-If clicks pass through the cat, turn Click through off from the tray.
-Exit from the tray. Only one instance runs at a time.
-The portable.mode file selects the local TinyPaws-05a1 folder for settings.
-The standalone EXE uses %LOCALAPPDATA%\TinyPaws-05a1.
-No account, downloads or installer. Unsigned alpha. No public distribution.
+تجربة النسخة العربية
 
-فكّ الضغط كاملًا في مجلد قابل للكتابة وشغّل TinyPaws.exe.
-انقر على القط للمداعبة، وانقر مرتين للعب، واسحبه لتغيير مكانه.
-اضغط بالزر الأيمن على القط أو أيقونته قرب الساعة لعرض الأوامر والخروج.
-افتح الإعدادات بنقرة على الأيقونة. اضغط رقم الحجم للتنقل بين المقاسات.
-يمكن إلغاء تمرير النقرات من قائمة الأيقونة. نسخة تجريبية محلية غير موقعة.
-Right-click the tray icon and choose My pets to add or remove companions.
-While holding a pet, shake it left and right a few times, then release.
-Reduce motion disables dizziness. Activity changes pace independently of frame rate.
-اختر «حيواناتي» من القائمة لتفعيل كل حيوان أو إزالته. يرجع خيار «القط البرتقالي فقط» إلى أخف إعداد.
-أمسك الحيوان ورجّه يمينًا ويسارًا عدة مرات بسرعة ثم أفلته. يتعافى تلقائيًا. يعطّل تقليل الحركة الدوار.
-من «النوافذ» فعّل «استخدام حواف النوافذ الظاهرة». أفلت الحيوان فوق نافذة عادية ثم اختر «اقفز إلى نافذة قريبة» عند وجود حافة مناسبة. خيار العودة ينزله إلى الشريط.
-من «الألعاب» اختر لعبة ثم انقر على الحيوان لرميها من جديد. الليزر يتبع المؤشر قرب أرضية الحركة. تنتهي اللعبة بعد 20 ثانية أو بالأمر «إنهاء اللعبة». ألغِ التثبيت وتقليل الحركة قبل اللعب.
-Right-click the pet, select Windows > Use visible window edges, then drop above a visible non-maximized window. Use Jump to nearby window or Back to taskbar.
-Choose Games to play for 20 seconds. Tap the pet to toss again. Move the cursor for the laser dot. Stop manually with Stop game. Unpin and turn off Reduce motion to play.
+هذه نسخة تجريبية غير موقّعة. إذا رفضها Windows فاترك الحماية مفعّلة.
+أغلق أي نسخة سابقة من قائمة أيقونة القط بجانب الساعة واختر «خروج».
+فك ضغط الحزمة كاملة في مجلّد قابل للكتابة ثم شغّل TinyPaws.exe.
+يضع الملف portable.mode الإعدادات في مجلد TinyPaws-05a1 بجوار التطبيق.
+يستخدم ملف التشغيل المنفرد مجلد %LOCALAPPDATA%\TinyPaws-05a1.
+تعمل نسخة واحدة فقط. لا يلزم تثبيت أو حساب أو اتصال.
 
-Settings > My pets. Select a portrait, choose visibility, name and activity, then save. Cancel discards the entire draft.
-من الإعدادات افتح حيواناتي، اختر صورة الحيوان وعدّل ظهوره واسمه ونشاطه ثم احفظ. يلغي زر الإلغاء المسودة كلها.
+انقر على القط للمداعبة أو مرتين للعب. اسحبه من جسمه ثم أفلته.
+توقّف لحظة قبل الإفلات لوضعه بدقة. جرّب الرجّ المتكرر ثم اتركه ليرتاح.
+تتحكم «السلوك» بالحساسية والاندفاع. يمنع «تقليل الحركة» الدوار.
+لأقل استهلاك اكتفِ بالقط البرتقالي واختر «فائق الخفة» من الإعدادات.
 
-Open Settings > Focus to hide pets while a listed app is in front. Enter a file name such as Editor.exe. Clear a field to remove it. Keep away from pointer is optional.
-A quick horizontal sweep while carrying adds a short glide. Hold still before releasing for precise placement.
-من «الإعدادات» اختر «التركيز» وأدخل اسمًا مثل Editor.exe لإخفاء الحيوانات حين يكون التطبيق في المقدمة. امسح الخانة لإلغاء الاستثناء. يمكنك تفعيل الابتعاد عن المؤشر.
-لإضافة دفعة قصيرة اسحب الحيوان بسرعة أفقيًا في الهواء وأفلته. لتحديد المكان بدقة توقّف لحظة قبل الإفلات.
+انقر أيقونة القط للإعدادات وانقرها بالزر الأيمن للأوامر أو لإلغاء تمرير النقر.
+أضف رفيقًا من «حيواناتي» ثم احفظ. اختر «الألعاب» ثم «العب مع رفيق»
+لحيوانين مستيقظين غير مثبّتين على السطح نفسه وفي مساحة كافية.
+من «السلوك» فعّل استخدام حواف النوافذ، ثم أفلت الحيوان قرب الحافة العليا
+لنافذة عادية ظاهرة. جرّب «اقفز إلى نافذة قريبة» من قائمة «النوافذ».
+اختر «التركيز» لاستثناء تطبيق عندما يكون في المقدمة باسمه مثل Editor.exe.
+إغلاق الإعدادات يترك الحيوان يعمل. للرجوع اختر «خروج» وشغّل النسخة
+السابقة من مجلدها. لا تنسخ الإعدادات بين الإصدارات.
 
-0.5 · Open Settings > Behavior. Enable window edges or automatic exploration. Pair up two awake pets on the same surface using Games > Play together. Right-click > More actions for a bow, a cheek rub or a peek. A held pause before dropping prevents a glide. Shake sensitivity and momentum are independent. Reduce motion takes priority.
-افتح الإعدادات ثم «السلوك» لتعديل الاندفاع وحساسية الرجّ والنوافذ. اختر حيوانين مستيقظين على السطح نفسه وافتح «الألعاب» ثم «العب مع رفيق». جرّب «حركات إضافية» للانحناء وحك الخد والنظر من الحافة. عند تفعيل الاستكشاف يمكن للحيوان القفز تلقائيًا بين النوافذ المناسبة. ألغِ خيار الحواف للعودة إلى الشريط.
+English quick start
+
+This is an unsigned prerelease. If Windows blocks it, leave security controls enabled.
+Exit earlier copies from the notification-area menu. Extract the entire Windows ZIP
+into a writable folder and open TinyPaws.exe. Keep portable.mode beside the EXE
+for settings in the adjacent TinyPaws-05a1 folder. The standalone EXE uses
+%LOCALAPPDATA%\TinyPaws-05a1. One instance runs at a time. No account,
+installer or internet access required.
+
+Click to pet, double-click to play, or drag the pet by its body. Hold still before
+releasing to place it precisely, or release mid-sweep for a short glide. Shake it
+gently side to side several times for brief dizziness. Behavior controls sensitivity
+and gliding. Reduce motion disables dizziness. Use one cat and Ultra Light for
+the quietest setting.
+
+Click the tray icon for settings. Right-click a pet or tray icon for commands.
+The tray menu can turn off click-through. Add another companion under My pets
+and save, then choose Games > Play together with both awake, unpinned, on the
+same surface and with room to run. Single-pet games run for up to 20 seconds.
+Turn on window edges in Behavior, drop near the top of a normal visible window
+and try Windows > Jump to nearby window. Under Focus, add executable names
+such as Editor.exe to hide pets while the corresponding application is in front.
+
+Closing settings leaves pets running. Choose Exit in the tray menu to quit.
+To roll back, exit this copy and launch the previous version in its original folder.
+Keep the two settings folders separate.
